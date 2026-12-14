@@ -8,12 +8,15 @@ import '../../core/validators.dart';
 import '../../core/widgets.dart';
 import '../../services/auth_service.dart';
 import '../../services/screening_draft.dart';
+import '../../services/api_client.dart';
+import '../../services/screening_service.dart';
 import 'questionnaire_data.dart';
 
 /// Asked before the scoliometer. The answers are saved with the screening
 /// and shown on the referral.
 class QuestionnaireScreen extends StatefulWidget {
-  const QuestionnaireScreen({super.key});
+  final String? editScreeningId;
+  const QuestionnaireScreen({super.key, this.editScreeningId});
 
   @override
   State<QuestionnaireScreen> createState() => _QuestionnaireScreenState();
@@ -26,6 +29,7 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
   final Map<String, TextEditingController> _ctrl = {};
   final Set<String> _missing = {}; // choice questions left unanswered
   int _step = 0;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -129,7 +133,8 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   });
 
-  void _next() {
+  Future<void> _next() async {
+    if (_saving) return;
     if (!_validateSection()) {
       _toTop();
       return;
@@ -138,16 +143,45 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
     if (_step < kSections.length - 1) {
       setState(() => _step++);
       _toTop();
-    } else {
-      context.go('/screening/steps/scoliometer');
+      return;
     }
+    final editId = widget.editScreeningId;
+    if (editId == null) {
+      context.go('/screening/steps/scoliometer');
+      return;
+    }
+    // Editing from the Referral tab: save, then go back there.
+    setState(() => _saving = true);
+    try {
+      await ScreeningService().updateQuestionnaire(
+        editId,
+        ScreeningDraft.questionnaire!,
+      );
+      ScreeningDraft.clear();
+      if (mounted) context.go('/profile/health');
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Could not save your changes. Please try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _prev() {
     if (_step == 0) {
-      context.go(
-        ScreeningDraft.forSelf ? '/screening/for' : '/screening/person',
-      );
+      if (widget.editScreeningId != null) {
+        ScreeningDraft.clear();
+        context.go('/profile/health');
+      } else {
+        context.go('/home');
+      }
     } else {
       setState(() => _step--);
       _toTop();
@@ -441,7 +475,11 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Patient Questionnaire'),
+          title: Text(
+            widget.editScreeningId != null
+                ? 'Edit My Information'
+                : 'Patient Questionnaire',
+          ),
           leading: BackButton(onPressed: _prev),
         ),
         body: SafeArea(
@@ -518,8 +556,16 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         FilledButton(
-                          onPressed: _next,
-                          child: Text(last ? 'SAVE AND CONTINUE' : 'NEXT'),
+                          onPressed: _saving ? null : _next,
+                          child: Text(
+                            _saving
+                                ? 'SAVING...'
+                                : last
+                                ? (widget.editScreeningId != null
+                                      ? 'SAVE CHANGES'
+                                      : 'SAVE AND CONTINUE')
+                                : 'NEXT',
+                          ),
                         ),
                         if (_step > 0) ...[
                           const SizedBox(height: 8),

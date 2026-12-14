@@ -7,6 +7,7 @@ import '../../models/screening.dart';
 import '../../services/api_client.dart';
 import '../../services/screening_service.dart';
 import '../../services/screening_pdf_service.dart';
+import '../../services/screening_draft.dart';
 import '../screening/screening_result.dart';
 import '../screening/questionnaire_data.dart';
 
@@ -26,14 +27,14 @@ Color _accentOf(BuildContext context) {
       : AppColors.primary;
 }
 
-class ReferralScreen extends StatefulWidget {
-  const ReferralScreen({super.key});
+class HealthInfoScreen extends StatefulWidget {
+  const HealthInfoScreen({super.key});
 
   @override
-  State<ReferralScreen> createState() => _ReferralScreenState();
+  State<HealthInfoScreen> createState() => _HealthInfoScreenState();
 }
 
-class _ReferralScreenState extends State<ReferralScreen> {
+class _HealthInfoScreenState extends State<HealthInfoScreen> {
   Screening? _latest;
   bool _loading = true;
   bool _downloading = false;
@@ -88,12 +89,21 @@ class _ReferralScreenState extends State<ReferralScreen> {
     }
   }
 
+  void _editInfo(Screening screening, Map<String, dynamic> answers) {
+    ScreeningDraft.clear();
+    ScreeningDraft.questionnaire = Map<String, dynamic>.from(answers);
+    context.go('/screening/questionnaire?edit=${screening.id}');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Referral'),
-        automaticallyImplyLeading: false,
+        title: const Text('My Health Information'),
+        leading: BackButton(
+          onPressed: () =>
+              context.canPop() ? context.pop() : context.go('/profile'),
+        ),
       ),
       body: SafeArea(
         child: Center(
@@ -163,6 +173,12 @@ class _ReferralScreenState extends State<ReferralScreen> {
           onPressed: () => context.push('/screening/for'),
           child: const Text('START SCREENING'),
         ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () => context.push('/documents'),
+          icon: const Icon(Icons.folder_open_outlined),
+          label: const Text('MY LAB DOCUMENTS'),
+        ),
       ],
     );
   }
@@ -191,7 +207,7 @@ class _ReferralScreenState extends State<ReferralScreen> {
         _measurementCard(screening, levels),
         if (answers != null) ...[
           const SizedBox(height: 16),
-          _questionnaireCard(answers),
+          _questionnaireCard(screening, answers),
         ],
         _disclaimerCard(),
         const SizedBox(height: 20),
@@ -224,6 +240,12 @@ class _ReferralScreenState extends State<ReferralScreen> {
           ),
           onPressed: () => context.push('/appointments'),
           child: const Text('MY APPOINTMENTS'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () => context.push('/documents'),
+          icon: const Icon(Icons.folder_open_outlined),
+          label: const Text('MY LAB DOCUMENTS'),
         ),
       ],
     );
@@ -306,7 +328,7 @@ class _ReferralScreenState extends State<ReferralScreen> {
     );
   }
 
-  Widget _questionnaireCard(Map<String, dynamic> answers) {
+  Widget _questionnaireCard(Screening screening, Map<String, dynamic> answers) {
     final sections = QuestionnaireData.summarize(answers);
     return Card(
       child: Padding(
@@ -314,7 +336,21 @@ class _ReferralScreenState extends State<ReferralScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _sectionHeading('Patient questionnaire', Icons.assignment_outlined),
+            Row(
+              children: [
+                Expanded(
+                  child: _sectionHeading(
+                    'Patient questionnaire',
+                    Icons.assignment_outlined,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _editInfo(screening, answers),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit'),
+                ),
+              ],
+            ),
             const SizedBox(height: 4),
             for (var i = 0; i < sections.length; i++)
               _qaSection(sections[i].$1, sections[i].$2, open: i == 0),

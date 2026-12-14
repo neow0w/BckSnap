@@ -137,9 +137,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _viewProfile() async {
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const ProfileDetailsScreen()));
+  Future<void> _editProfile() async {
+    await context.push<bool>('/profile/edit');
     if (mounted) {
       await _loadPhoto();
       if (mounted) setState(() {}); // pick up any edited details
@@ -204,6 +203,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     children: [
                       _headerCard(user.name, user.role),
                       const SizedBox(height: 12),
+                      if (user.role == 'user') ...[
+                        _row(
+                          icon: Icons.assignment_outlined,
+                          title: 'My health information',
+                          onTap: () => context.push('/profile/health'),
+                        ),
+                        _row(
+                          icon: Icons.folder_open_outlined,
+                          title: 'My lab documents',
+                          onTap: () => context.push('/documents'),
+                        ),
+                        _row(
+                          icon: Icons.calendar_month_outlined,
+                          title: 'My appointments',
+                          onTap: () => context.push('/appointments'),
+                        ),
+                      ],
                       _row(
                         icon: Icons.privacy_tip_outlined,
                         title: 'Privacy notice',
@@ -304,9 +320,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   backgroundColor: _tonalOf(context),
                   foregroundColor: _accentOf(context),
                 ),
-                onPressed: _viewProfile,
-                icon: const Icon(Icons.account_circle_outlined),
-                label: const Text('View profile'),
+                onPressed: _editProfile,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit profile'),
               ),
             ),
           ],

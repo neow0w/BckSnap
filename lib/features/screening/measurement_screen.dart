@@ -9,6 +9,7 @@ import '../../services/screening_service.dart';
 import '../../services/tilt_sensor.dart';
 import 'back_levels.dart';
 import 'screening_result.dart';
+import 'step_illustration.dart';
 
 import 'dart:math' as math;
 
@@ -37,7 +38,7 @@ class AutoRules {
   static const double maxPlausible = 40.0;
 }
 
-enum _Phase { zero, measure, review }
+enum _Phase { zero, step, measure, review }
 
 class MeasurementScreen extends StatefulWidget {
   const MeasurementScreen({super.key});
@@ -63,6 +64,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
   int? _steadySince; // when the phone became steady (ms)
   String? _message;
   bool _saving = false;
+  bool _keepLandscape = false;
 
   @override
   void initState() {
@@ -91,7 +93,9 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
     _progress.dispose();
     _sensor.dispose();
     // Give the other screens their normal rotation back.
-    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    if (!_keepLandscape) {
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
     super.dispose();
   }
 
@@ -104,7 +108,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
 
   void _onTick() {
     if (!mounted || _capturing || _saving || _pending != null) return;
-    if (_phase == _Phase.review) return;
+    if (_phase == _Phase.review || _phase == _Phase.step) return;
 
     final range = _sensor.recentRange();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -157,7 +161,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
     _sensor.setZero();
     _resetHold();
     setState(() {
-      _phase = _Phase.measure;
+      _phase = _Phase.step;
       _levelIndex = 0;
       _fromReview = false;
       _pending = null;
@@ -239,6 +243,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
         _phase = _Phase.review;
       } else {
         _levelIndex++;
+        _phase = _Phase.step; // show the next step before measuring
       }
     });
     _resetHold();
@@ -252,6 +257,35 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
       _message = null;
       _armed = false;
     });
+  }
+
+  /// The READY button on a step screen.
+  void _startMeasuring() {
+    _resetHold();
+    setState(() {
+      _phase = _Phase.measure;
+      _pending = null;
+      _armed = false;
+      _message = null;
+    });
+  }
+
+  ({String title, String text}) _stepText(int i) {
+    final level = BackLevels.all[i];
+    final name = level.name.toLowerCase();
+    return i == 0
+        ? (
+            title: 'Place the phone on the $name',
+            text:
+                '${level.where} Lay the phone across the spine, screen up, '
+                'with the long edge across the back.',
+          )
+        : (
+            title: 'Lift up the phone and place on the $name',
+            text:
+                'Stay bent forward. Lift the phone off the back and set it '
+                'down at this level. ${level.where}',
+          );
   }
 
   void _remeasureLevel(int index) {
@@ -277,7 +311,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
       _pending = null;
       _armed = false;
       _message = null;
-      _phase = _Phase.measure;
+      _phase = _Phase.step;
     });
   }
 
@@ -286,7 +320,21 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
     _resetHold();
     switch (_phase) {
       case _Phase.zero:
+        _keepLandscape = true; // the steps screen is landscape too
         context.go('/screening/steps/scoliometer');
+      case _Phase.step:
+        setState(() {
+          _pending = null;
+          _message = null;
+          _armed = false;
+          if (_levelIndex > 0) {
+            _levelIndex--;
+            _phase = _Phase.measure;
+          } else {
+            _phase = _Phase.zero;
+            _sensor.clearZero();
+          }
+        });
       case _Phase.measure:
         setState(() {
           _pending = null;
@@ -295,11 +343,8 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
           if (_fromReview) {
             _fromReview = false;
             _phase = _Phase.review;
-          } else if (_levelIndex > 0) {
-            _levelIndex--;
           } else {
-            _phase = _Phase.zero;
-            _sensor.clearZero();
+            _phase = _Phase.step;
           }
         });
       case _Phase.review:
@@ -366,6 +411,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
   Widget build(BuildContext context) {
     final title = switch (_phase) {
       _Phase.zero => 'Set zero',
+      _Phase.step => 'Step ${_levelIndex + 3} of ${BackLevels.all.length + 2}',
       _Phase.measure => 'Measure ATR',
       _Phase.review => 'Review readings',
     };
@@ -376,21 +422,93 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
         leading: BackButton(onPressed: _back),
       ),
       body: SafeArea(
-        child: Row(
-          children: [
-            Expanded(flex: 5, child: _buildLeft()),
-            const VerticalDivider(width: 1),
-            Expanded(
-              flex: 6,
-              child: switch (_phase) {
-                _Phase.zero => _buildZero(),
-                _Phase.measure => _buildMeasure(),
-                _Phase.review => _buildReview(),
-              },
-            ),
-          ],
-        ),
+        child: _phase == _Phase.step
+            ? _buildStep()
+            : Row(
+                children: [
+                  Expanded(flex: 5, child: _buildLeft()),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    flex: 6,
+                    child: switch (_phase) {
+                      _Phase.zero => _buildZero(),
+                      _Phase.measure => _buildMeasure(),
+                      _Phase.review => _buildReview(),
+                      _Phase.step => const SizedBox.shrink(),
+                    },
+                  ),
+                ],
+              ),
       ),
+    );
+  }
+
+  /// Full-screen instruction shown before measuring each level.
+  Widget _buildStep() {
+    final total = BackLevels.all.length + 2;
+    final stepNo = _levelIndex + 3;
+    final s = _stepText(_levelIndex);
+    final primary = Theme.of(context).colorScheme.primary;
+    return Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: StepIllustration(
+                kind: StepVisual.place,
+                level: _levelIndex,
+                fromLevel: _levelIndex > 0 ? _levelIndex - 1 : null,
+              ),
+            ),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          flex: 6,
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'STEP $stepNo OF $total',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    s.title,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: primary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(s.text),
+                  const SizedBox(height: 14),
+                  LinearProgressIndicator(
+                    value: stepNo / total,
+                    minHeight: 6,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _startMeasuring,
+                      child: const Text('READY, START MEASURING'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -492,6 +610,13 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
   Widget _buildZero() {
     return _rightPanel(
       body: [
+        Center(
+          child: SizedBox(
+            height: 150,
+            child: const StepIllustration(kind: StepVisual.zero),
+          ),
+        ),
+        const SizedBox(height: 8),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -499,7 +624,7 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Zero the phone',
+                  'Place the phone on a flat surface to set 0',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
@@ -574,13 +699,17 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Where: ${level.where}'),
-                const SizedBox(height: 8),
-                const Text(
-                  "The patient bends forward (Adam's forward bend), arms "
-                  'hanging. Lay the phone flat across the back, screen up, '
-                  'long edge across the spine, and hold it steady.',
+                Text(
+                  _fromReview
+                      ? 'Place the phone on the ${level.name.toLowerCase()}'
+                      : _stepText(_levelIndex).title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
+                const SizedBox(height: 4),
+                Text(level.where),
               ],
             ),
           ),

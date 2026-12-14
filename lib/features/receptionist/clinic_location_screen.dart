@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/clinic_service.dart';
+import '../../core/app_toast.dart';
 
 /// Admin: sets where the clinic is, without a map. The admin types the
 /// address and picks the matching result. Patients' "Use my location" and
@@ -124,9 +125,7 @@ class _ClinicLocationScreenState extends State<ClinicLocationScreen> {
     try {
       await _service.updateClinicLocation(pick.latitude, pick.longitude);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Clinic location saved.')));
+      AppToast.success('Clinic location saved');
       if (widget.embedded) {
         setState(() {
           _matches = [];

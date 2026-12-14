@@ -155,4 +155,20 @@ class ScreeningService {
       throw apiErrorFrom(e);
     }
   }
+
+  /// Saves edited questionnaire answers onto one of the user's own screenings.
+  Future<void> updateQuestionnaire(
+    String screeningId,
+    Map<String, dynamic> answers,
+  ) async {
+    final me = AuthService().currentUser;
+    if (me == null) throw ApiException(401, 'Please log in again.');
+    try {
+      await _db.collection('screenings').doc(screeningId).update({
+        'details.questionnaire': answers,
+      });
+    } on FirebaseException catch (e) {
+      throw apiErrorFrom(e);
+    }
+  }
 }

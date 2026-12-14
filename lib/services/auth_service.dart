@@ -265,8 +265,24 @@ class AuthService {
         'This account is inactive. Please contact the clinic administrator.',
       );
     }
+    // After a new email is confirmed (see requestEmailChange) the sign-in
+    // email changes first. Copy it into the profile.
+    var shown = u;
+    final authEmail = _fa.currentUser?.email?.trim().toLowerCase();
+    if (authEmail != null &&
+        authEmail.isNotEmpty &&
+        authEmail != (u.email ?? '').trim().toLowerCase()) {
+      try {
+        await _fa.currentUser!.getIdToken(true); // rules need the new email
+        await _db.collection('users').doc(uid).update({
+          'email': authEmail,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        shown = AppUser.fromMap(uid, {...data, 'email': authEmail});
+      } catch (_) {}
+    }
 
-    _account = u;
+    _account = shown;
     _apply();
   }
 
@@ -678,6 +694,7 @@ class AuthService {
     required String name,
     String? phone,
     String? address,
+    DateTime? dateOfBirth,
   }) async {
     final u = _user;
     if (u == null) throw ApiException(401, 'Please log in again.');
@@ -686,11 +703,38 @@ class AuthService {
         'name': name,
         'phone': phone,
         'address': address,
+        if (dateOfBirth != null) 'dateOfBirth': isoDate(dateOfBirth),
         'updatedAt': FieldValue.serverTimestamp(),
       });
       await _loadProfile(u.id);
     } on FirebaseException catch (e) {
       throw apiErrorFrom(e);
+    }
+  }
+
+  /// Only email-and-password accounts can change their email here.
+  bool get canChangeEmail =>
+      _fa.currentUser?.providerData.any((p) => p.providerId == 'password') ??
+      false;
+
+  /// Checks the password, then sends a confirmation link to the NEW address.
+  /// The sign-in email changes only after that link is opened.
+  Future<void> requestEmailChange({
+    required String newEmail,
+    required String password,
+  }) async {
+    final u = _fa.currentUser;
+    final current = u?.email;
+    if (u == null || current == null) {
+      throw ApiException(401, 'Please log in again.');
+    }
+    try {
+      await u.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: current, password: password),
+      );
+      await u.verifyBeforeUpdateEmail(newEmail.trim());
+    } on FirebaseAuthException catch (e) {
+      throw _authError(e);
     }
   }
 

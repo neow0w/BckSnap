@@ -3,10 +3,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme.dart';
 import '../../services/auth_service.dart';
-import '../../core/theme_controller.dart';
-import '../auth/profile_avatar.dart';
 
 import 'staff_notification_bell.dart';
+import 'staff_settings_menu.dart';
 
 class _Dest {
   final String label;
@@ -64,11 +63,6 @@ class StaffWebShell extends StatelessWidget {
     if (context.mounted) context.go('/login');
   }
 
-  void _switchProfile(BuildContext context) {
-    AuthService().leaveProfile();
-    context.go('/profiles');
-  }
-
   @override
   Widget build(BuildContext context) {
     final user = AuthService().currentUser;
@@ -94,20 +88,8 @@ class StaffWebShell extends StatelessWidget {
             appBar: AppBar(
               title: Text(dests[index].label),
               actions: [
-                const ThemeModeButton(),
                 const StaffNotificationBell(),
-
-                if (AuthService().isStaffAccount)
-                  IconButton(
-                    tooltip: 'Switch profile',
-                    onPressed: () => _switchProfile(context),
-                    icon: const Icon(Icons.switch_account_outlined),
-                  ),
-                IconButton(
-                  tooltip: 'My profile',
-                  onPressed: () => context.push('/profile'),
-                  icon: const MyAvatar(radius: 14),
-                ),
+                StaffSettingsMenu(roleLabel: roleLabel, avatarRadius: 14),
                 IconButton(
                   tooltip: 'Log out',
                   onPressed: () => _logout(context),
@@ -193,27 +175,10 @@ class StaffWebShell extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const ThemeModeButton(),
                           const StaffNotificationBell(),
-                          
-                          if (extended && user != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                user.displayName ?? '',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          if (AuthService().isStaffAccount)
-                            IconButton(
-                              tooltip: 'Switch profile',
-                              onPressed: () => _switchProfile(context),
-                              icon: const Icon(Icons.switch_account_outlined),
-                            ),
-                          IconButton(
-                            tooltip: 'My profile',
-                            onPressed: () => context.push('/profile'),
-                            icon: const MyAvatar(radius: 14),
+                          StaffSettingsMenu(
+                            roleLabel: roleLabel,
+                            showName: extended,
                           ),
                           IconButton(
                             tooltip: 'Log out',

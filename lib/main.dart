@@ -7,6 +7,7 @@ import 'core/theme.dart';
 import 'core/theme_controller.dart';
 import 'firebase_options.dart';
 import 'services/auth_service.dart';
+import 'core/app_toast.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +30,9 @@ class ScolioApp extends StatelessWidget {
         darkTheme: appDarkTheme, // <- your dark theme
         themeMode: ThemeController.instance.mode,
         routerConfig: appRouter,
+        // Pop-ups in the lower-right corner, above every screen.
+        builder: (context, child) =>
+            ToastHost(child: child ?? const SizedBox.shrink()),
         debugShowCheckedModeBanner: false,
       ),
     );

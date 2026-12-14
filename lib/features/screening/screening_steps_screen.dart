@@ -1,38 +1,42 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme.dart';
+import '../../services/screening_draft.dart';
+import 'back_levels.dart';
+import 'step_illustration.dart';
 
-class _StepInfo {
-  final IconData icon;
+class _Step {
   final String title;
   final String text;
-  const _StepInfo(this.icon, this.title, this.text);
+  final StepVisual kind;
+  const _Step({required this.title, required this.text, required this.kind});
 }
 
-const _scolioSteps = [
-  _StepInfo(
-    Icons.accessibility_new,
-    'Bend Forward At The Waist',
-    'Stand with feet together and knees straight. Bend forward at the waist '
-        'until your back is flat (horizontal), letting your arms hang '
-        'loosely down.',
+/// Steps 1 and 2. Steps 3+ (one per back level) are shown on the
+/// measurement screen, before each reading.
+const _steps = <_Step>[
+  _Step(
+    kind: StepVisual.bend,
+    title: "Adam's Forward Bend Test",
+    text:
+        'Stand with your feet together and your knees straight. Bend '
+        'forward at the waist until your back is flat (horizontal) and let '
+        'your arms hang loosely. Stay bent for the whole test. A helper can '
+        'place the phone for you.',
   ),
-  _StepInfo(
-    Icons.phone_android,
-    'Place Phone Flat Across The Back',
-    'Hold your phone sideways. Gently place the long edge flat across the '
-        'back at the highest point of the rib or lumbar hump.',
-  ),
-  _StepInfo(
-    Icons.straighten,
-    'Keep Still The Scoliometer',
-    'Hold steady and keep the phone level until the angle appears on the '
-        'screen. The reading is taken automatically.',
+  _Step(
+    kind: StepVisual.zero,
+    title: 'Place the phone on a flat surface to set 0',
+    text:
+        'Put the phone flat on a level table, screen up, with the long '
+        'edge pointing left to right. Keep it still. The zero is set '
+        'automatically after about 1.5 seconds.',
   ),
 ];
 
-/// Three tutorial pages for the chosen method, then the capture screen.
+/// Illustrated walkthrough before the test, in landscape.
 class ScreeningStepsScreen extends StatefulWidget {
   final String method; // 'pose' or 'scoliometer'
   const ScreeningStepsScreen({super.key, required this.method});
@@ -44,18 +48,40 @@ class ScreeningStepsScreen extends StatefulWidget {
 class _ScreeningStepsScreenState extends State<ScreeningStepsScreen> {
   final _pages = PageController();
   int _index = 0;
+  bool _forward = false; // going on to the measurement screen (also landscape)
 
-  List<_StepInfo> get _steps => _scolioSteps;
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
 
   @override
   void dispose() {
     _pages.dispose();
+    // Keep landscape when moving on to the measurement screen.
+    if (!_forward) {
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
     super.dispose();
   }
 
-  void _finish() => context.go('/screening/test');
+  void _finish() {
+    _forward = true;
+    context.go('/screening/test');
+  }
 
-  void _back() => context.go('/screening/questionnaire');
+  void _back() => context.go(
+    ScreeningDraft.fromSaved ? '/home' : '/screening/questionnaire',
+  );
+
+  void _prevPage() => _pages.previousPage(
+    duration: const Duration(milliseconds: 250),
+    curve: Curves.easeOut,
+  );
 
   void _next() {
     if (_index >= _steps.length - 1) {
@@ -70,84 +96,99 @@ class _ScreeningStepsScreenState extends State<ScreeningStepsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final last = _index == _steps.length - 1;
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 48,
         title: const Text('Scoliometer'),
         leading: BackButton(onPressed: _back),
       ),
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: PageView.builder(
+          controller: _pages,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _steps.length,
+          onPageChanged: (i) => setState(() => _index = i),
+          itemBuilder: (context, i) => _page(_steps[i], i),
+        ),
+      ),
+    );
+  }
+
+  Widget _page(_Step s, int i) {
+    // Steps 1-2 here, plus one step for every back level on the next screen.
+    final total = _steps.length + BackLevels.all.length;
+    final last = i == _steps.length - 1;
+    return Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(child: StepIllustration(kind: s.kind)),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          flex: 6,
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: PageView.builder(
-                      controller: _pages,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _steps.length,
-                      onPageChanged: (i) => setState(() => _index = i),
-                      itemBuilder: (context, i) {
-                        final s = _steps[i];
-                        return Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(s.icon, size: 150, color: AppColors.primary),
-                            const SizedBox(height: 28),
-                            Text(
-                              s.title,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              s.text,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        );
-                      },
+                  Text(
+                    'STEP ${i + 1} OF $total',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: AppColors.hint,
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    s.title,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(s.text, style: Theme.of(context).textTheme.bodyMedium),
+                  const SizedBox(height: 14),
+                  LinearProgressIndicator(
+                    value: (i + 1) / total,
+                    minHeight: 6,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  const SizedBox(height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      for (var i = 0; i < _steps.length; i++)
-                        Container(
-                          width: 7,
-                          height: 7,
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: i == _index
-                                ? AppColors.primary
-                                : AppColors.border,
+                      if (i > 0) ...[
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _prevPage,
+                            child: const Text('BACK'),
                           ),
                         ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: _next,
+                          child: Text(last ? 'START' : 'NEXT'),
+                        ),
+                      ),
                     ],
-                  ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _next,
-                      child: Text(last ? 'START' : 'NEXT'),
-                    ),
                   ),
                 ],
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

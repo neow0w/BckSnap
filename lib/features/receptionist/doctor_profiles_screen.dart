@@ -10,6 +10,7 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/profile_service.dart';
 import 'add_profile_dialog.dart';
+import '../../core/app_toast.dart';
 
 /// Receptionist: the clinic's doctor profiles. New ones wait for the
 /// administrator's approval.
@@ -97,7 +98,7 @@ class _DoctorProfilesScreenState extends State<DoctorProfilesScreen> {
   Future<void> _add() async {
     final msg = await showAddProfileDialog(context);
     if (msg == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    AppToast.success(msg);
     _load();
   }
 

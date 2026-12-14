@@ -5,6 +5,8 @@ import '../../services/auth_service.dart';
 import '../../models/doctor_schedule.dart';
 import '../../services/doctor_schedule_service.dart';
 import 'staff_web_shell.dart';
+import '../../core/app_toast.dart';
+import '../../core/theme.dart';
 
 class WebDoctorSchedulePage extends StatefulWidget {
   const WebDoctorSchedulePage({super.key});
@@ -188,8 +190,7 @@ class _WebDoctorSchedulePageState extends State<WebDoctorSchedulePage> {
     final validationError = _validateSchedule();
 
     if (validationError != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(validationError)));
+      AppToast.error('Check your schedule', validationError);
       return;
     }
 
@@ -235,16 +236,15 @@ class _WebDoctorSchedulePageState extends State<WebDoctorSchedulePage> {
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Your schedule has been saved successfully!'),
-          backgroundColor: Colors.green,
-        ),
+      AppToast.success(
+        'Schedule saved',
+        'Your weekly availability has been updated.',
       );
     } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString());
-      }
+      AppToast.error(
+        'Could not save your schedule',
+        e.toString().replaceFirst('Exception: ', ''),
+      );
     } finally {
       if (mounted) {
         setState(() => _saving = false);
@@ -296,7 +296,11 @@ class _WebDoctorSchedulePageState extends State<WebDoctorSchedulePage> {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(
+          color:
+              Theme.of(context).dividerTheme.color ??
+              Theme.of(context).dividerColor,
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -377,6 +381,45 @@ class _WebDoctorSchedulePageState extends State<WebDoctorSchedulePage> {
     );
   }
 
+  Widget _settingsCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final accent = theme.colorScheme.primary;
+
+    Widget row(IconData icon, String text) => Row(
+      children: [
+        Icon(icon, color: accent),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text)),
+      ],
+    );
+
+    return Card(
+      elevation: 0,
+      // Light blue in light mode, a dark blue-grey in dark mode, so the
+      // text stays readable.
+      color: dark ? AppColors.darkTonal : Colors.blue.shade50,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Consultation Settings',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            const SizedBox(height: 12),
+            row(Icons.timer_outlined, 'Consultation duration: 60 minutes'),
+            const SizedBox(height: 8),
+            row(Icons.coffee_outlined, 'Break between patients: 10 minutes'),
+            const SizedBox(height: 8),
+            row(Icons.public, 'Timezone: Asia/Manila'),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -398,49 +441,7 @@ class _WebDoctorSchedulePageState extends State<WebDoctorSchedulePage> {
 
               const SizedBox(height: 24),
 
-              Card(
-                elevation: 0,
-                color: Colors.blue.shade50,
-                child: const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Consultation Settings',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                      ),
-                      SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Icon(Icons.timer_outlined, color: Colors.blue),
-                          SizedBox(width: 10),
-                          Text('Consultation duration: 60 minutes'),
-                        ],
-                      ),
-                      SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(Icons.coffee_outlined, color: Colors.blue),
-                          SizedBox(width: 10),
-                          Text('Break between patients: 10 minutes'),
-                        ],
-                      ),
-                      SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(Icons.public, color: Colors.blue),
-                          SizedBox(width: 10),
-                          Text('Timezone: Asia/Manila'),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              _settingsCard(context),
 
               const SizedBox(height: 24),
 

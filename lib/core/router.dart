@@ -16,10 +16,9 @@ import '../features/receptionist/inbox_screen.dart';
 import '../features/receptionist/patient_chat_screen.dart';
 import '../features/receptionist/staff_appointments_screen.dart';
 import '../features/screening/measurement_screen.dart';
-import '../features/screening/person_info_screen.dart';
 import '../features/screening/progress_screen.dart';
 import '../features/screening/result_screen.dart';
-import '../features/screening/screening_for_screen.dart';
+import '../features/screening/screening_start_screen.dart';
 import '../features/screening/screening_result.dart';
 import '../features/screening/screening_steps_screen.dart';
 import '../features/splash/splash_screen.dart';
@@ -32,7 +31,7 @@ import '../features/user/home_screen.dart';
 import '../features/user/message_screen.dart';
 import '../features/user/messages_hub_screen.dart';
 import '../features/user/patient_shell.dart';
-import '../features/user/referral_screen.dart';
+import '../features/user/health_info_screen.dart';
 import '../features/web/staff_web_shell.dart';
 import '../features/web/web_appointments_page.dart';
 import '../features/web/web_messages_page.dart';
@@ -49,6 +48,7 @@ import '../features/receptionist/doctor_profiles_screen.dart';
 import '../features/auth/clinic_registration_screen.dart';
 import '../features/developer/developer_clinics_page.dart';
 import '../features/screening/questionnaire_screen.dart';
+import '../features/user/lab_documents_screen.dart';
 
 // Old imports of homeFor from this file keep working.
 export 'home_for.dart' show homeFor;
@@ -72,6 +72,7 @@ const _protected = [
   '/screening',
   '/progress',
   '/developer',
+  '/documents',
 ];
 
 // Screens a logged-in user should never see again.
@@ -119,6 +120,7 @@ bool _roleAllowed(String role, String loc) {
           _under(loc, '/notifications') ||
           _under(loc, '/message') ||
           _under(loc, '/screening') ||
+          _under(loc, '/documents') ||
           _under(loc, '/progress');
   }
 }
@@ -284,11 +286,7 @@ final List<RouteBase> _mobileRoutes = [
   // Screening: who for -> (person info) -> hub -> steps -> capture -> result
   GoRoute(
     path: '/screening/for',
-    builder: (c, s) => const ScreeningForScreen(),
-  ),
-  GoRoute(
-    path: '/screening/person',
-    builder: (c, s) => const PersonInfoScreen(),
+    builder: (c, s) => const ScreeningStartScreen(),
   ),
   GoRoute(
     path: '/screening/steps/:method',
@@ -297,7 +295,8 @@ final List<RouteBase> _mobileRoutes = [
   ),
   GoRoute(
     path: '/screening/questionnaire',
-    builder: (c, s) => const QuestionnaireScreen(),
+    builder: (c, s) =>
+        QuestionnaireScreen(editScreeningId: s.uri.queryParameters['edit']),
   ),
   GoRoute(
     path: '/screening/test',
@@ -328,9 +327,16 @@ final List<RouteBase> _mobileRoutes = [
         PatientShell(location: state.matchedLocation, child: child),
     routes: [
       GoRoute(path: '/home', builder: (c, s) => const HomeScreen()),
-      GoRoute(path: '/referral', builder: (c, s) => const ReferralScreen()),
+      GoRoute(
+        path: '/referral',
+        builder: (c, s) => const ClinicDiscoveryScreen(),
+      ),
       GoRoute(path: '/messages', builder: (c, s) => const MessagesHubScreen()),
       GoRoute(path: '/profile', builder: (c, s) => const ProfileScreen()),
+      GoRoute(
+        path: '/profile/health',
+        builder: (c, s) => const HealthInfoScreen(),
+      ),
     ],
   ),
 
@@ -345,6 +351,7 @@ final List<RouteBase> _mobileRoutes = [
     builder: (c, s) =>
         AppointmentBookingScreen(clinicId: s.pathParameters['id']!),
   ),
+  GoRoute(path: '/documents', builder: (c, s) => const LabDocumentsScreen()),
   GoRoute(path: '/appointments', builder: (c, s) => const AppointmentsScreen()),
   GoRoute(
     path: '/appointments/:id',

@@ -8,6 +8,7 @@ import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
 import '../../services/profile_service.dart';
 import '../receptionist/add_profile_dialog.dart';
+import '../../core/app_toast.dart';
 
 /// The clinic administrator's home: the shared staff account, the profiles
 /// of the receptionist and doctors, and the approval of new doctor profiles.
@@ -58,8 +59,7 @@ class _AdminScreenState extends State<AdminScreen> {
     }
   }
 
-  void _snack(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String text) => AppToast.success(text);
 
   /// Runs an admin action, then reloads the lists.
   Future<void> _run(String id, Future<void> Function() action) async {
@@ -100,7 +100,7 @@ class _AdminScreenState extends State<AdminScreen> {
       await AuthService().resetPassword(email);
       if (mounted) _snack('Password reset email sent to $email.');
     } on ApiException catch (e) {
-      if (mounted) _snack(e.message);
+      AppToast.error('Could not send the reset email', e.message);
     }
   }
 

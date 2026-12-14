@@ -9,6 +9,9 @@ class ScreeningDraft {
   /// The patient questionnaire answers (see questionnaire_data.dart).
   static Map<String, dynamic>? questionnaire;
 
+  /// true when the questionnaire was loaded from an earlier screening.
+  static bool fromSaved = false;
+
   static String? get subjectLabel {
     final s = subject;
     if (s == null) return null;
@@ -24,5 +27,6 @@ class ScreeningDraft {
     forSelf = true;
     subject = null;
     questionnaire = null;
+    fromSaved = false;
   }
 }

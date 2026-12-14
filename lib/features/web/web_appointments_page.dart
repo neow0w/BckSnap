@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../services/api_client.dart';
 import '../../services/clinic_service.dart';
 import 'staff_web_shell.dart';
+import '../../core/app_toast.dart';
 
 /// Receptionist: all appointment requests, with approve / reject.
 /// Doctor: their own appointments (read only).
@@ -33,7 +34,6 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
   final TextEditingController _search = TextEditingController();
   late String _filter = widget.isReception ? 'pending' : 'all';
   String? _workingId;
-  String? _actionError;
 
   @override
   void dispose() {
@@ -48,24 +48,30 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
   };
 
   Future<void> _review(ClinicAppointment a, bool approve) async {
-    setState(() {
-      _workingId = a.id;
-      _actionError = null;
-    });
+    setState(() => _workingId = a.id);
+    final who = a.patientName ?? 'the patient';
     try {
       await _service.reviewAppointment(a.id, approve: approve);
+      if (approve) {
+        AppToast.success(
+          'Appointment approved',
+          'The request from $who has been approved.',
+        );
+      } else {
+        AppToast.info(
+          'Appointment rejected',
+          'The request from $who has been rejected.',
+        );
+      }
     } on ApiException catch (e) {
-      if (mounted) setState(() => _actionError = e.message);
+      AppToast.error('Could not update the appointment', e.message);
     } finally {
       if (mounted) setState(() => _workingId = null);
     }
   }
 
   Future<void> _joinMeeting(ClinicAppointment a) async {
-    setState(() {
-      _workingId = a.id;
-      _actionError = null;
-    });
+    setState(() => _workingId = a.id);
 
     try {
       await _service.startInstantMeeting(a.id);
@@ -76,13 +82,9 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
 
       await context.push('/consultation/${a.id}', extra: credentials);
     } on ApiException catch (e) {
-      if (mounted) {
-        setState(() => _actionError = e.message);
-      }
+      AppToast.error('Could not start the consultation', e.message);
     } catch (e) {
-      if (mounted) {
-        setState(() => _actionError = 'Could not start the consultation: $e');
-      }
+      AppToast.error('Could not start the consultation', '$e');
     } finally {
       if (mounted) {
         setState(() => _workingId = null);
@@ -114,17 +116,17 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
 
     if (confirm != true || !mounted) return;
 
-    setState(() {
-      _workingId = a.id;
-      _actionError = null;
-    });
+    setState(() => _workingId = a.id);
 
     try {
       await _service.completeAppointment(a.id);
+      AppToast.success(
+        'Appointment completed',
+        'The appointment for ${a.patientName ?? 'this patient'} '
+            'has been marked as completed.',
+      );
     } on ApiException catch (e) {
-      if (mounted) {
-        setState(() => _actionError = e.message);
-      }
+      AppToast.error('Could not complete the appointment', e.message);
     } finally {
       if (mounted) {
         setState(() => _workingId = null);
@@ -248,14 +250,6 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
                           ),
                       ],
                     ),
-                    if (_actionError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          _actionError!,
-                          style: const TextStyle(color: Colors.red),
-                        ),
-                      ),
                     const SizedBox(height: 12),
                     Expanded(
                       child: rows.isEmpty
@@ -307,8 +301,7 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
                           Text(a.mode == 'online' ? 'Online' : 'In person'),
                         ),
                         DataCell(_statusChip(a.status)),
-                        if (widget.isReception)
-                          DataCell(_referralAction(a)),
+                        if (widget.isReception) DataCell(_referralAction(a)),
                         DataCell(
                           widget.isReception ? _actions(a) : _doctorActions(a),
                         ),
@@ -334,10 +327,7 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
       context: context,
       builder: (dialogContext) => Dialog(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: 850,
-            maxHeight: 750,
-          ),
+          constraints: const BoxConstraints(maxWidth: 850, maxHeight: 750),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -378,25 +368,25 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
                         fit: BoxFit.contain,
                         errorBuilder: (context, error, stackTrace) =>
                             const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.broken_image_outlined,
-                                size: 48,
-                                color: Colors.grey,
+                              padding: EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.broken_image_outlined,
+                                    size: 48,
+                                    color: Colors.grey,
+                                  ),
+                                  SizedBox(height: 12),
+                                  Text(
+                                    'The referral file could not be displayed. '
+                                    'Please check that the uploaded file is a '
+                                    'supported image.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
                               ),
-                              SizedBox(height: 12),
-                              Text(
-                                'The referral file could not be displayed. '
-                                'Please check that the uploaded file is a '
-                                'supported image.',
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ),
-                        ),
+                            ),
                       ),
                     ),
                   ),
@@ -416,20 +406,14 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
     if (!hasReferral) {
       return const Tooltip(
         message: 'No referral uploaded',
-        child: Icon(
-          Icons.insert_drive_file_outlined,
-          color: Colors.grey,
-        ),
+        child: Icon(Icons.insert_drive_file_outlined, color: Colors.grey),
       );
     }
 
     return IconButton(
       tooltip: 'View referral',
       onPressed: () => _viewReferral(a),
-      icon: const Icon(
-        Icons.visibility_outlined,
-        color: Colors.blue,
-      ),
+      icon: const Icon(Icons.visibility_outlined, color: Colors.blue),
     );
   }
 
@@ -460,48 +444,39 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
   }
 
   Widget _doctorActions(ClinicAppointment a) {
-  if (_workingId == a.id) {
-    return const SizedBox(
-      width: 24,
-      height: 24,
-      child: CircularProgressIndicator(strokeWidth: 2),
+    if (_workingId == a.id) {
+      return const SizedBox(
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+
+    if (a.status != 'approved') {
+      return const Text('-');
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Mark as Completed',
+          onPressed: () => _completeAppointment(a),
+          icon: const Icon(Icons.check_circle_outline, color: Colors.green),
+        ),
+        if (a.mode == 'online' && !a.isDemo) ...[
+          IconButton(
+            tooltip: 'Start Instant Meeting',
+            onPressed: () => _joinMeeting(a),
+            icon: const Icon(Icons.video_call, color: Colors.blue),
+          ),
+          IconButton(
+            tooltip: 'Open Consultation Chat',
+            onPressed: () => _openConsultationChat(a),
+            icon: const Icon(Icons.chat, color: Colors.green),
+          ),
+        ],
+      ],
     );
   }
-
-  if (a.status != 'approved') {
-    return const Text('-');
-  }
-
-  return Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      IconButton(
-        tooltip: 'Mark as Completed',
-        onPressed: () => _completeAppointment(a),
-        icon: const Icon(
-          Icons.check_circle_outline,
-          color: Colors.green,
-        ),
-      ),
-      if (a.mode == 'online' && !a.isDemo) ...[
-        IconButton(
-          tooltip: 'Start Instant Meeting',
-          onPressed: () => _joinMeeting(a),
-          icon: const Icon(
-            Icons.video_call,
-            color: Colors.blue,
-          ),
-        ),
-        IconButton(
-          tooltip: 'Open Consultation Chat',
-          onPressed: () => _openConsultationChat(a),
-          icon: const Icon(
-            Icons.chat,
-            color: Colors.green,
-          ),
-        ),
-      ],
-    ],
-  );
-}
 }
