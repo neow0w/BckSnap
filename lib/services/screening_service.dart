@@ -38,6 +38,7 @@ class ScreeningService {
       final batch = _db.batch();
       batch.set(ref, {
         'userId': me.id,
+        'patientProfileId': AuthService().activePatientProfile?.id,
         'angle': angle,
         'hasScoliosis': angle >= _referAtr,
         'hasPhoto': small != null,
@@ -69,8 +70,12 @@ class ScreeningService {
           .collection('screenings')
           .where('userId', isEqualTo: me.id)
           .get();
+      final patientProfileId = AuthService().activePatientProfile?.id;
+
       final list = [
-        for (final d in snap.docs) Screening.fromMap(d.id, d.data()),
+        for (final d in snap.docs)
+          if (d.data()['patientProfileId'] == patientProfileId)
+            Screening.fromMap(d.id, d.data()),
       ].where((s) => s.forSelf).toList();
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;

@@ -12,6 +12,8 @@ import '../../services/screening_service.dart';
 import '../screening/progress_summary.dart';
 import '../screening/screening_result.dart';
 import '../../core/notification_prompt.dart';
+import '../education/scoliosis_learn_card.dart';
+import '../../models/patient_profile.dart';
 
 /// The patient's dashboard: latest screening, next check-up,
 /// next appointment and recent notifications.
@@ -29,11 +31,14 @@ class _HomeScreenState extends State<HomeScreen> {
   List<ClinicNotification> _notes = [];
   bool _loading = true;
   String? _error;
+  List<PatientProfile> _patientProfiles = [];
+  bool _loadingProfiles = true;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadPatientProfiles();
     // Ask once whether to turn on notifications, after the screen is drawn.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) NotificationPrompt.maybeAsk(context);
@@ -93,6 +98,188 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _loadPatientProfiles() async {
+    try {
+      final profiles = await AuthService().loadPatientProfiles();
+
+      if (!mounted) return;
+
+      setState(() {
+        _patientProfiles = profiles;
+        _loadingProfiles = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingProfiles = false;
+      });
+    }
+  }
+
+  Future<void> _showAddPatientDialog() async {
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
+    final addressController = TextEditingController();
+
+    DateTime? selectedDate;
+    bool sameAddressAsAccount = true;
+    bool saving = false;
+
+    final formKey = GlobalKey<FormState>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      await showDialog(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: const Text('Add Patient'),
+                content: SingleChildScrollView(
+                  child: Form(
+                    key: formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextFormField(
+                          controller: nameController,
+                          decoration: const InputDecoration(
+                            labelText: 'Patient Name',
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter the patient name.';
+                            }
+                            return null;
+                          },
+                        ),
+                        TextFormField(
+                          controller: phoneController,
+                          decoration: const InputDecoration(
+                            labelText: 'Phone Number (Optional)',
+                          ),
+                          keyboardType: TextInputType.phone,
+                        ),
+                        const SizedBox(height: 12),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            selectedDate == null
+                                ? 'Date of Birth'
+                                : 'Date of Birth: ${selectedDate!.month}/${selectedDate!.day}/${selectedDate!.year}',
+                          ),
+                          trailing: const Icon(Icons.calendar_today),
+                          onTap: () async {
+                            final date = await showDatePicker(
+                              context: context,
+                              initialDate: DateTime.now(),
+                              firstDate: DateTime(1900),
+                              lastDate: DateTime.now(),
+                            );
+
+                            if (date != null) {
+                              setDialogState(() {
+                                selectedDate = date;
+                              });
+                            }
+                          },
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Same address as account creator'),
+                          value: sameAddressAsAccount,
+                          onChanged: (value) {
+                            setDialogState(() {
+                              sameAddressAsAccount = value ?? false;
+                            });
+                          },
+                        ),
+                        if (!sameAddressAsAccount)
+                          TextFormField(
+                            controller: addressController,
+                            decoration: const InputDecoration(
+                              labelText: 'Patient Address',
+                            ),
+                            maxLines: 2,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: saving
+                        ? null
+                        : () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            if (!formKey.currentState!.validate()) return;
+
+                            setDialogState(() => saving = true);
+
+                            try {
+                              await AuthService().addPatientProfile(
+                                name: nameController.text,
+                                phone: phoneController.text,
+                                dateOfBirth: selectedDate,
+                                address: sameAddressAsAccount
+                                    ? null
+                                    : addressController.text,
+                                sameAddressAsAccount: sameAddressAsAccount,
+                              );
+
+                              if (!dialogContext.mounted) return;
+
+                              Navigator.pop(dialogContext);
+
+                              await _loadPatientProfiles();
+
+                              if (!mounted) return;
+
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text('Patient profile added.'),
+                                ),
+                              );
+                            } catch (e) {
+                              if (!dialogContext.mounted) return;
+
+                              setDialogState(() => saving = false);
+
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to add patient: $e'),
+                                ),
+                              );
+                            }
+                          },
+                    child: saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Save'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      nameController.dispose();
+      phoneController.dispose();
+      addressController.dispose();
+    }
+  }
+
   Future<void> _openNotifications() async {
     await context.push('/notifications');
     if (mounted) _load();
@@ -136,10 +323,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
                   _greeting(first),
+                  _profileSelector(),
                   if (_error != null) ...[
                     ErrorBox(_error!),
                     const SizedBox(height: 12),
                   ],
+                  const ScoliosisLearnCard(),
+                  const SizedBox(height: 16),
                   _title('Your screening'),
                   _screeningCard(),
                   const SizedBox(height: 16),
@@ -165,6 +355,74 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _profileSelector() {
+    final auth = AuthService();
+    final account = auth.accountUser;
+
+    if (_loadingProfiles) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Patient Profile',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: auth.activePatientProfile?.id ?? '',
+              isExpanded: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+              ),
+              items: [
+                DropdownMenuItem<String>(
+                  value: '',
+                  child: Text('${account?.name ?? 'Parent'} (Parent)'),
+                ),
+                ..._patientProfiles.map(
+                  (profile) => DropdownMenuItem<String>(
+                    value: profile.id,
+                    child: Text(profile.name),
+                  ),
+                ),
+              ],
+              onChanged: (value) {
+                final selected = value == null || value.isEmpty
+                    ? null
+                    : _patientProfiles.firstWhere(
+                        (profile) => profile.id == value,
+                      );
+
+                auth.selectPatientProfile(selected);
+                _load();
+                setState(() {});
+              },
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _showAddPatientDialog,
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('Add Patient'),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -487,20 +487,6 @@ class ClinicService {
       .snapshots()
       .map((s) => s.data()?['presentOn'] as String?);
 
-  // ---- slots and booking --------------------------------------------------
-
-  /// Half-hour slots inside the clinic's operating hours, minus booked ones.
-  /// With no hours saved on the clinic, Mon-Fri 09:00-17:00 is used.
-
-  /// Generates appointment slots based on the doctor's weekly schedule.
-  /// Each consultation lasts 60 minutes, followed by a 10-minute buffer.
-
-  /// Generates appointment slots based on the doctor's weekly schedule.
-  /// Each consultation lasts 60 minutes, followed by a 10-minute buffer.
-
-  /// Generates appointment slots using the doctor's weekly schedule.
-  /// Normal slots are hourly. A 10-minute buffer is added after booked
-  /// appointments before the next available appointment.
   Future<List<AppointmentSlot>> slots({
     required String clinicId,
     required String doctorId,
@@ -670,6 +656,7 @@ class ClinicService {
     });
     batch.set(ref, {
       'userId': me.id,
+      'patientProfileId': _auth.activePatientProfile?.id,
       'patientName': me.displayName ?? 'Patient',
       'clinicId': clinicId,
       'clinicName': clinic['name'],
@@ -743,9 +730,13 @@ class ClinicService {
             .collection('appointments')
             .where('userId', isEqualTo: _me.id)
             .get();
-        final list = [for (final d in snap.docs) _appt(d.id, d.data())]
-            .where((a) => _inState(a, state))
-            .toList();
+        final patientProfileId = _auth.activePatientProfile?.id;
+
+        final list = [
+          for (final d in snap.docs)
+            if (d.data()['patientProfileId'] == patientProfileId)
+              _appt(d.id, d.data()),
+        ].where((a) => _inState(a, state)).toList();
         list.sort(
           (a, b) => (b.scheduledAt ?? b.createdAt).compareTo(
             a.scheduledAt ?? a.createdAt,

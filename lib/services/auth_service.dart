@@ -1,11 +1,17 @@
 import 'dart:typed_data';
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, debugPrint, ChangeNotifier;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+import '../config/backend_config.dart';
 
 import '../core/format.dart';
 import '../core/image_compress.dart';
@@ -14,19 +20,13 @@ import 'api_client.dart';
 import 'audit_log.dart';
 import 'profile_memory.dart';
 import '../models/staff_profile.dart';
-
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
-import 'dart:convert';
-
-import 'package:http/http.dart' as http;
-
-import '../config/backend_config.dart';
+import '../models/patient_profile.dart';
+import 'patient_profile_service.dart';
 
 /// What happened after a Google or Facebook sign-in.
 enum SocialResult { signedIn, needsProfile, cancelled }
 
-class AuthService {
+class AuthService extends ChangeNotifier {
   // One shared instance, so every screen sees the same logged-in user.
   static final AuthService _instance = AuthService._();
   factory AuthService() => _instance;
@@ -41,11 +41,15 @@ class AuthService {
 
   AppUser? _account; // the Firebase account's own record
   StaffProfile? _profile; // the profile chosen on a clinic staff account
+  PatientProfile? _patientProfile;
+  final PatientProfileService _patientProfileService = PatientProfileService();
   String? _profileSessionToken;
   String? get profileSessionToken => _profileSessionToken;
   AppUser?
   _user; // what the app sees: the account, or the account acting as the profile
+  PatientProfile? get activePatientProfile => _patientProfile;
   AppUser? get currentUser => _user;
+  AppUser? get accountUser => _account;
   bool get isLoggedIn => _user != null;
 
   /// Returns the Firebase ID token of the currently authenticated user.
@@ -76,12 +80,32 @@ class AuthService {
 
   void _apply() {
     final a = _account;
-    final p = _profile;
+    final staff = _profile;
+    final patient = _patientProfile;
+
     if (a == null) {
       _user = null;
-    } else if (a.role == 'clinic_staff' && p != null) {
-      _user = a.copyWith(role: p.role, name: p.name, profileId: p.id);
+    } else if (a.role == 'clinic_staff' && staff != null) {
+      // Keep existing clinic staff profile behavior.
+      _user = a.copyWith(
+        role: staff.role,
+        name: staff.name,
+        profileId: staff.id,
+      );
+    } else if (a.role == 'user' && patient != null) {
+      // Use the selected child profile.
+      _user = a.copyWith(
+        name: patient.name,
+        phone: patient.phone,
+        dateOfBirth: patient.dateOfBirth,
+        address: patient.address,
+        profileId: patient.id,
+        clearPhone: patient.phone == null,
+        clearDateOfBirth: patient.dateOfBirth == null,
+        clearAddress: patient.address == null,
+      );
     } else {
+      // Default to the account creator (Parent).
       _user = a;
     }
   }
@@ -89,9 +113,44 @@ class AuthService {
   void _clear() {
     _account = null;
     _profile = null;
+    _patientProfile = null;
     _user = null;
     _profileSessionToken = null;
     ProfileMemory.clear();
+  }
+
+  Future<List<PatientProfile>> loadPatientProfiles() async {
+    return await _patientProfileService.getProfiles();
+  }
+
+  void selectPatientProfile(PatientProfile? patient) {
+    if (_account == null || _account!.role != 'user') {
+      throw Exception('Only patient accounts can select patient profiles.');
+    }
+
+    _patientProfile = patient;
+    _apply();
+    notifyListeners();
+  }
+
+  Future<String> addPatientProfile({
+    required String name,
+    DateTime? dateOfBirth,
+    String? phone,
+    String? address,
+    required bool sameAddressAsAccount,
+  }) async {
+    if (_account == null || _account!.role != 'user') {
+      throw Exception('Only patient accounts can add patient profiles.');
+    }
+
+    return await _patientProfileService.addProfile(
+      name: name,
+      dateOfBirth: dateOfBirth,
+      phone: phone,
+      address: address,
+      sameAddressAsAccount: sameAddressAsAccount,
+    );
   }
 
   /// Runs once when the app starts: restores the saved login, if any.
@@ -265,6 +324,7 @@ class AuthService {
         'This account is inactive. Please contact the clinic administrator.',
       );
     }
+
     // After a new email is confirmed (see requestEmailChange) the sign-in
     // email changes first. Copy it into the profile.
     var shown = u;
@@ -282,6 +342,7 @@ class AuthService {
       } catch (_) {}
     }
 
+    _patientProfile = null;
     _account = shown;
     _apply();
   }

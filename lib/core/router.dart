@@ -49,6 +49,7 @@ import '../features/auth/clinic_registration_screen.dart';
 import '../features/developer/developer_clinics_page.dart';
 import '../features/screening/questionnaire_screen.dart';
 import '../features/user/lab_documents_screen.dart';
+import '../features/education/scoliosis_learn_screen.dart';
 
 // Old imports of homeFor from this file keep working.
 export 'home_for.dart' show homeFor;
@@ -73,6 +74,7 @@ const _protected = [
   '/progress',
   '/developer',
   '/documents',
+  '/learn',
 ];
 
 // Screens a logged-in user should never see again.
@@ -121,6 +123,7 @@ bool _roleAllowed(String role, String loc) {
           _under(loc, '/message') ||
           _under(loc, '/screening') ||
           _under(loc, '/documents') ||
+          _under(loc, '/learn') ||
           _under(loc, '/progress');
   }
 }
@@ -313,6 +316,10 @@ final List<RouteBase> _mobileRoutes = [
     },
   ),
   GoRoute(path: '/progress', builder: (c, s) => const ProgressScreen()),
+  GoRoute(
+    path: '/learn/scoliosis',
+    builder: (c, s) => const ScoliosisLearnScreen(),
+  ),
   GoRoute(path: '/profile/edit', builder: (c, s) => const EditProfileScreen()),
   GoRoute(path: '/profiles', builder: (c, s) => const ProfilePickerScreen()),
   GoRoute(

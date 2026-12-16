@@ -161,8 +161,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   String? _validateDob() {
     final d = _dob;
     final old = _auth.currentUser?.dateOfBirth;
-    if (d == null)
+    if (d == null) {
       return old == null ? null : 'Please select your date of birth';
+    }
     final err = Validators.dateOfBirth(d);
     if (err != null) return err;
     if (old != null) {

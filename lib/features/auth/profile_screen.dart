@@ -219,6 +219,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           title: 'My appointments',
                           onTap: () => context.push('/appointments'),
                         ),
+                        _row(
+                          icon: Icons.menu_book_outlined,
+                          title: 'Learn about scoliosis',
+                          onTap: () => context.push('/learn/scoliosis'),
+                        ),
                       ],
                       _row(
                         icon: Icons.privacy_tip_outlined,

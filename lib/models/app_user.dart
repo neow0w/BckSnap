@@ -31,18 +31,30 @@ class AppUser {
   });
 
   /// The same account acting as one of its profiles.
-  AppUser copyWith({String? name, String? role, String? profileId}) => AppUser(
+  AppUser copyWith({
+    String? name,
+    String? role,
+    String? profileId,
+    String? phone,
+    DateTime? dateOfBirth,
+    String? address,
+    bool? hasPhoto,
+    bool clearProfileId = false,
+    bool clearPhone = false,
+    bool clearDateOfBirth = false,
+    bool clearAddress = false,
+  }) => AppUser(
     id: id,
     clinicId: clinicId,
     name: name ?? this.name,
     email: email,
     role: role ?? this.role,
     status: status,
-    phone: phone,
-    dateOfBirth: dateOfBirth,
-    address: address,
-    hasPhoto: hasPhoto,
-    profileId: profileId ?? this.profileId,
+    phone: clearPhone ? null : phone ?? this.phone,
+    dateOfBirth: clearDateOfBirth ? null : dateOfBirth ?? this.dateOfBirth,
+    address: clearAddress ? null : address ?? this.address,
+    hasPhoto: hasPhoto ?? this.hasPhoto,
+    profileId: clearProfileId ? null : profileId ?? this.profileId,
   );
 
   String? get displayName {
