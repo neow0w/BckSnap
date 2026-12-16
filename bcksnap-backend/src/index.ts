@@ -1431,6 +1431,176 @@ async function handleProfileSessionValidation(
   }
 }
 
+
+async function handleChangeStaffProfilePassword(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    let staff: AuthenticatedStaffProfile;
+
+    try {
+      staff = await authenticateStaffProfile(request, env);
+    } catch {
+      return Response.json(
+        { error: "Your staff profile session is invalid or expired. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
+    if (!["doctor", "pt", "receptionist"].includes(staff.role)) {
+      return Response.json(
+        { error: "This account is not allowed to change a staff profile password." },
+        { status: 403 }
+      );
+    }
+
+    let body: {
+      currentPassword?: unknown;
+      newPassword?: unknown;
+    };
+
+    try {
+      body = await request.json() as {
+        currentPassword?: unknown;
+        newPassword?: unknown;
+      };
+    } catch {
+      return Response.json(
+        { error: "Invalid request body." },
+        { status: 400 }
+      );
+    }
+
+    const currentPassword = body.currentPassword;
+    const newPassword = body.newPassword;
+
+    if (
+      typeof currentPassword !== "string" ||
+      currentPassword.length === 0 ||
+      currentPassword.length > 256 ||
+      typeof newPassword !== "string"
+    ) {
+      return Response.json(
+        { error: "Please provide your current password and a valid new password." },
+        { status: 400 }
+      );
+    }
+
+    if (newPassword.length < 6 || newPassword.length > 64) {
+      return Response.json(
+        { error: "New password must be between 6 and 64 characters." },
+        { status: 400 }
+      );
+    }
+
+    const profile = await getFirestoreDocumentAsAdmin(
+      `staffProfiles/${staff.profileId}`,
+      env
+    );
+
+    if (!profile) {
+      return Response.json(
+        { error: "Your staff profile could not be found." },
+        { status: 404 }
+      );
+    }
+
+    const fields = profile.fields ?? {};
+
+    if (
+      fields.clinicId?.stringValue !== staff.clinicId ||
+      fields.role?.stringValue !== staff.role ||
+      fields.status?.stringValue !== "active"
+    ) {
+      return Response.json(
+        { error: "Your staff profile is no longer active or authorized." },
+        { status: 403 }
+      );
+    }
+
+    const salt = fields.passwordSalt?.stringValue;
+    const passwordHash = fields.passwordHash?.stringValue;
+
+    if (!salt || !passwordHash) {
+      return Response.json(
+        { error: "Password authentication is not configured for this profile. Contact your administrator." },
+        { status: 409 }
+      );
+    }
+
+    const currentPasswordIsValid = await verifyProfilePassword(
+      salt,
+      currentPassword,
+      passwordHash
+    );
+
+    if (!currentPasswordIsValid) {
+      return Response.json(
+        { error: "Your current password is incorrect." },
+        { status: 401 }
+      );
+    }
+
+    const newPasswordMatchesCurrent = await verifyProfilePassword(
+      salt,
+      newPassword,
+      passwordHash
+    );
+
+    if (newPasswordMatchesCurrent) {
+      return Response.json(
+        { error: "Your new password must be different from your current password." },
+        { status: 400 }
+      );
+    }
+
+    if (typeof profile.updateTime !== "string") {
+      return Response.json(
+        { error: "Your profile could not be safely updated. Refresh and try again." },
+        { status: 409 }
+      );
+    }
+
+    const newSaltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const newSalt = encodeBase64Url(newSaltBytes);
+    const newPasswordHash = await hashProfilePassword(newSalt, newPassword);
+
+    await updateFirestoreDocumentAsAdmin(
+      `staffProfiles/${staff.profileId}`,
+      {
+        passwordSalt: { stringValue: newSalt },
+        passwordHash: { stringValue: newPasswordHash },
+        passwordUpdatedAt: { timestampValue: new Date().toISOString() },
+      },
+      env,
+      profile.updateTime
+    );
+
+    return Response.json({
+      success: true,
+      message: "Your password has been updated successfully.",
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+
+    if (message.includes("status 409")) {
+      return Response.json(
+        { error: "Your profile was updated by another request. Refresh and try again." },
+        { status: 409 }
+      );
+    }
+
+    console.error("Change staff profile password error:", error);
+
+    return Response.json(
+      { error: "Unable to update your password right now. Please try again." },
+      { status: 500 }
+    );
+  }
+}
+
+
 type AuthenticatedStaffProfile = {
   clinicAccountUid: string;
   profileId: string;
@@ -1783,6 +1953,11 @@ export default {
       url.pathname === "/api/profile/session/validate"
     ) {
       response = await handleProfileSessionValidation(request, env);
+    } else if (
+      request.method === "POST" &&
+      url.pathname === "/api/profile/password/change"
+    ) {
+      response = await handleChangeStaffProfilePassword(request, env);
     } else if (
       request.method === "POST" &&
       url.pathname === "/api/profile/session/revoke"

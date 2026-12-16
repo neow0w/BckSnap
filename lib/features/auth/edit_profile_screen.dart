@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../core/validators.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../services/profile_service.dart';
 import 'profile_avatar.dart';
 
 /// Edit personal information and the profile picture (all roles).
@@ -31,11 +32,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final TextEditingController _addressCtrl;
   late final TextEditingController _emailCtrl;
   late final TextEditingController _dobCtrl;
+  final _currentPasswordCtrl = TextEditingController();
+  final _newPasswordCtrl = TextEditingController();
+  final _confirmPasswordCtrl = TextEditingController();
   DateTime? _dob;
 
   Uint8List? _currentPhoto; // stored on the server
   Uint8List? _pendingPhoto; // picked, not uploaded yet
   bool _saving = false;
+  bool _sendingPasswordReset = false;
+  bool _changingPassword = false;
   String? _error;
 
   @override
@@ -60,6 +66,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _addressCtrl.dispose();
     _emailCtrl.dispose();
     _dobCtrl.dispose();
+    _currentPasswordCtrl.dispose();
+    _newPasswordCtrl.dispose();
+    _confirmPasswordCtrl.dispose();
     super.dispose();
   }
 
@@ -115,7 +124,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _onBack() async {
-    if (_saving) return;
+    if (_saving || _changingPassword) return;
     if (!_dirty) {
       _close(false);
       return;
@@ -229,6 +238,141 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           () => _error = 'Could not open the photo. Check the camera and photo permissions.',
         );
       }
+    }
+  }
+
+  // ---- administrator password reset -----------------------------------------
+
+  Future<void> _sendPasswordReset() async {
+    if (_sendingPasswordReset || _saving) return;
+
+    final email = (_auth.currentUser?.email ?? '').trim();
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No registered email address was found for this account.'),
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset administrator password?'),
+        content: Text(
+          'A password-reset link will be sent to $email. '
+          'Open the link in that email to create a new password.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Send reset link'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _sendingPasswordReset = true;
+      _error = null;
+    });
+
+    try {
+      // Use the account's currently registered Firebase email, not the
+      // editable email field (which may contain an unconfirmed new address).
+      await _auth.resetPassword(email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Password-reset link sent to $email.')),
+      );
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not send the reset link. Please try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingPasswordReset = false);
+    }
+  }
+
+  // ---- staff profile password change ----------------------------------------
+
+  bool get _isIndividualStaffProfile {
+    final role = _auth.currentUser?.role;
+    return role == 'doctor' || role == 'receptionist' || role == 'pt';
+  }
+
+  Future<void> _changeStaffPassword() async {
+    if (_changingPassword || _saving) return;
+
+    final currentPassword = _currentPasswordCtrl.text;
+    final newPassword = _newPasswordCtrl.text;
+    final confirmPassword = _confirmPasswordCtrl.text;
+
+    if (currentPassword.isEmpty) {
+      setState(() => _error = 'Please enter your current password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setState(() => _error = 'New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword.length > 64) {
+      setState(() => _error = 'New password must not exceed 64 characters.');
+      return;
+    }
+    if (newPassword != confirmPassword) {
+      setState(() => _error = 'New passwords do not match.');
+      return;
+    }
+    if (currentPassword == newPassword) {
+      setState(() => _error = 'Your new password must be different.');
+      return;
+    }
+
+    setState(() {
+      _changingPassword = true;
+      _error = null;
+    });
+
+    try {
+      await ProfileService().changeOwnPassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      );
+      if (!mounted) return;
+
+      _currentPasswordCtrl.clear();
+      _newPasswordCtrl.clear();
+      _confirmPasswordCtrl.clear();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Password changed successfully.')),
+      );
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not change your password. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _changingPassword = false);
     }
   }
 
@@ -367,7 +511,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       .colorScheme
                                       .onPrimary,
                                 ),
-                                onPressed: _saving ? null : _choosePhoto,
+                                onPressed: (_saving || _changingPassword) ? null : _choosePhoto,
                               ),
                             ),
                           ),
@@ -375,7 +519,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                     ),
                     TextButton(
-                      onPressed: _saving ? null : _choosePhoto,
+                      onPressed: (_saving || _changingPassword) ? null : _choosePhoto,
                       child: Text(
                         _pendingPhoto != null
                             ? 'Choose a different photo'
@@ -416,6 +560,157 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                       validator: canEmail ? Validators.email : null,
                     ),
+                    if (user.role == 'admin') ...[
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: Theme.of(context).dividerColor,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.lock_outline,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Password & Security',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Send a password-reset link to the administrator’s registered email address.',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: (_saving || _sendingPasswordReset)
+                                  ? null
+                                  : _sendPasswordReset,
+                              icon: _sendingPasswordReset
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.mark_email_read_outlined),
+                              label: Text(
+                                _sendingPasswordReset
+                                    ? 'Sending reset link...'
+                                    : 'Reset password',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (_isIndividualStaffProfile) ...[
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: Theme.of(context).dividerColor,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.lock_outline,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Change Password',
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Verify your current password before choosing a new one.',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _currentPasswordCtrl,
+                              obscureText: true,
+                              enabled: !_changingPassword,
+                              autofillHints: const [AutofillHints.password],
+                              decoration: const InputDecoration(
+                                labelText: 'Current Password',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _newPasswordCtrl,
+                              obscureText: true,
+                              enabled: !_changingPassword,
+                              decoration: const InputDecoration(
+                                labelText: 'New Password',
+                                helperText: 'Use 6 to 64 characters.',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _confirmPasswordCtrl,
+                              obscureText: true,
+                              enabled: !_changingPassword,
+                              decoration: const InputDecoration(
+                                labelText: 'Confirm New Password',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                onPressed: (_saving || _changingPassword)
+                                    ? null
+                                    : _changeStaffPassword,
+                                icon: _changingPassword
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.lock_reset_outlined),
+                                label: Text(
+                                  _changingPassword
+                                      ? 'Updating password...'
+                                      : 'Update password',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _phoneCtrl,
@@ -473,7 +768,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     ],
                     const SizedBox(height: 24),
                     FilledButton(
-                      onPressed: _saving ? null : _save,
+                      onPressed: (_saving || _changingPassword) ? null : _save,
                       child: _saving
                           ? const SizedBox(
                               height: 20,
@@ -484,7 +779,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     ),
                     const SizedBox(height: 8),
                     OutlinedButton(
-                      onPressed: _saving ? null : _onBack,
+                      onPressed: (_saving || _changingPassword) ? null : _onBack,
                       child: const Text('Cancel'),
                     ),
                   ],

@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
 
 import '../core/image_compress.dart';
 import '../core/profile_crypto.dart';
@@ -9,6 +12,7 @@ import 'api_client.dart';
 import 'audit_log.dart';
 import 'auth_service.dart';
 import '../core/format.dart';
+import '../config/backend_config.dart';
 
 /// The doctor and receptionist profiles of a clinic.
 /// staffProfiles/{id}: one profile.
@@ -99,29 +103,38 @@ class ProfileService {
 
   /// Receptionist: mark a doctor as in the clinic today, or as out.
   /// The status is stored as today's date, so it resets by itself each day.
+  /// Receptionist: mark a doctor or physical therapist as in the clinic today.
   Future<void> setDoctorPresent(StaffProfile p, bool present) =>
       _guard(() async {
         if (_me.role != 'receptionist') {
           throw ApiException(
             403,
-            "Only the receptionist can change a doctor's status.",
+            'Only the receptionist can change practitioner availability.',
           );
         }
-        if (!p.isDoctor || !p.isActive) {
-          throw ApiException(400, 'Only active doctors can be marked in.');
+
+        if ((p.role != 'doctor' && p.role != 'pt') || !p.isActive) {
+          throw ApiException(
+            400,
+            'Only active doctors and physical therapists can be marked in.',
+          );
         }
+
         final batch = _db.batch();
+
         batch.update(_db.collection('doctors').doc(p.id), {
           'presentOn': present ? clinicToday() : FieldValue.delete(),
         });
+
         AuditLog.addTo(
           batch,
-          action: 'doctor.presence_changed',
+          action: 'practitioner.presence_changed',
           targetType: 'profile',
           targetId: p.id,
           targetName: p.name,
           details: present ? 'in' : 'out',
         );
+
         await batch.commit();
       });
 
@@ -295,6 +308,108 @@ class ProfileService {
     );
     await batch.commit();
   });
+
+  /// A signed-in doctor, physical therapist, or receptionist changes
+  /// the password of their own active staff profile.
+  ///
+  /// The profile-session token is sent to the backend. The backend must
+  /// verify the signed session, check the current password, and update the
+  /// password hash/salt using privileged Firestore access.
+  Future<void> changeOwnPassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final me = _me;
+    const allowedRoles = {'doctor', 'pt', 'receptionist'};
+
+    if (!allowedRoles.contains(me.role)) {
+      throw ApiException(
+        403,
+        'Only doctors, physical therapists, and receptionists can change their own password.',
+      );
+    }
+
+    final profile = _auth.activeProfile;
+    final token = _auth.profileSessionToken;
+
+    if (profile == null ||
+        profile.id != me.profileId ||
+        profile.role != me.role ||
+        !profile.isActive ||
+        token == null ||
+        token.isEmpty) {
+      throw ApiException(
+        401,
+        'Your staff profile session could not be verified. Please sign in again.',
+      );
+    }
+
+    if (currentPassword.isEmpty) {
+      throw ApiException(400, 'Please enter your current password.');
+    }
+
+    if (newPassword.length < ProfileCrypto.minLength ||
+        newPassword.length > 64) {
+      throw ApiException(
+        400,
+        'New password must be between ${ProfileCrypto.minLength} and 64 characters.',
+      );
+    }
+
+    if (currentPassword == newPassword) {
+      throw ApiException(
+        400,
+        'Your new password must be different from your current password.',
+      );
+    }
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse(
+              '${BackendConfig.baseUrl}/api/profile/password/change',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'currentPassword': currentPassword,
+              'newPassword': newPassword,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      Map<String, dynamic> data = {};
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) data = decoded;
+      } catch (_) {
+        // Keep the generic message below if the backend did not return JSON.
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final message = data['error'] is String
+            ? data['error'] as String
+            : 'Could not change your password. Please try again.';
+        throw ApiException(response.statusCode, message);
+      }
+
+      if (data['success'] != true) {
+        throw ApiException(
+          500,
+          'The server did not confirm the password change.',
+        );
+      }
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(
+        0,
+        'Unable to reach the password service. Check your connection and try again.',
+      );
+    }
+  }
 
   /// Admin: set a new password for a profile.
   Future<void> resetPassword(StaffProfile p, String newPassword) =>

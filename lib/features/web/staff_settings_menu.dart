@@ -6,7 +6,7 @@ import '../../core/theme_controller.dart';
 import '../../services/auth_service.dart';
 import '../auth/profile_avatar.dart';
 
-enum _SettingsAction { profile, switchProfile, theme }
+enum _SettingsAction { profile, switchProfile, theme, logout }
 
 /// One button for everything personal: My profile, Switch profile and
 /// Light / Dark mode. The name sits under the picture (pass [showName]).
@@ -21,6 +21,11 @@ class StaffSettingsMenu extends StatelessWidget {
     this.showName = false,
     this.avatarRadius = 16,
   });
+
+  Future<void> _logout(BuildContext context) async {
+    await AuthService().logout();
+    if (context.mounted) context.go('/login');
+  }
 
   Widget _item(IconData icon, String label, {Widget? trailing}) {
     return Row(
@@ -51,6 +56,8 @@ class StaffSettingsMenu extends StatelessWidget {
             context.go('/profiles');
           case _SettingsAction.theme:
             ThemeController.instance.toggle(context);
+          case _SettingsAction.logout:
+            _logout(context);
         }
       },
       itemBuilder: (menuContext) {
@@ -108,6 +115,14 @@ class StaffSettingsMenu extends StatelessWidget {
               trailing: IgnorePointer(
                 child: Switch(value: dark, onChanged: (_) {}),
               ),
+            ),
+          ),
+          const PopupMenuDivider(),
+          PopupMenuItem<_SettingsAction>(
+            value: _SettingsAction.logout,
+            child: _item(
+              Icons.logout,
+              'Log out',
             ),
           ),
         ];
