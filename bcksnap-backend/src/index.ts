@@ -1211,18 +1211,117 @@ async function handleProfileSession(
     }
 
     // Verify the profile password on the backend.
+
+    // Get the existing Durable Object for this clinic account.
+    const lockoutStorage = getProfileSessionStorage(
+      env,
+      clinicAccountUid
+    );
+
+    // 1. Check whether this profile is currently locked.
+    const lockoutCheckResponse = await lockoutStorage.fetch(
+      "https://profile-session/lockout/check",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ profileId }),
+      }
+    );
+
+    if (!lockoutCheckResponse.ok) {
+      throw new Error("Unable to check profile lockout.");
+    }
+
+    const lockoutCheck = await lockoutCheckResponse.json() as {
+      locked?: boolean;
+      remainingSeconds?: number;
+    };
+
+    if (lockoutCheck.locked === true) {
+      const minutes = Math.ceil(
+        (lockoutCheck.remainingSeconds ?? 0) / 60
+      );
+
+      return Response.json(
+        {
+          error: `This profile is temporarily locked. Try again in ${minutes} minute(s).`,
+          locked: true,
+          remainingSeconds: lockoutCheck.remainingSeconds,
+        },
+        { status: 429 }
+      );
+    }
+
+    // 2. Verify the profile password on the backend.
     const passwordValid = await verifyProfilePassword(
       salt,
       password,
       passwordHash
     );
 
+    // 3. Record an unsuccessful attempt.
     if (!passwordValid) {
+      const failureResponse = await lockoutStorage.fetch(
+        "https://profile-session/lockout/failure",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ profileId }),
+        }
+      );
+
+      if (!failureResponse.ok) {
+        throw new Error("Unable to record failed login.");
+      }
+
+      const failure = await failureResponse.json() as {
+        locked?: boolean;
+        failedAttempts?: number;
+        remainingAttempts?: number;
+        remainingSeconds?: number;
+      };
+
+      if (failure.locked === true) {
+        return Response.json(
+          {
+            error: "Too many incorrect attempts. This profile is locked for 15 minutes.",
+            locked: true,
+            remainingSeconds: failure.remainingSeconds,
+          },
+          { status: 429 }
+        );
+      }
+
       return Response.json(
-        { error: "Incorrect profile password." },
+        {
+          error: "Incorrect profile password.",
+          failedAttempts: failure.failedAttempts,
+          remainingAttempts: failure.remainingAttempts,
+        },
         { status: 401 }
       );
     }
+
+    // 4. Correct password: reset the failed-attempt counter.
+    const resetResponse = await lockoutStorage.fetch(
+      "https://profile-session/lockout/success",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ profileId }),
+      }
+    );
+
+    if (!resetResponse.ok) {
+      throw new Error("Unable to reset profile lockout.");
+    }
+
 
     // Activate a new session, replacing the previous profile session.
     const sessionId = crypto.randomUUID();
