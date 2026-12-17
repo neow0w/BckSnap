@@ -72,6 +72,13 @@ class ProfileService {
     };
   }
 
+  DocumentReference<Map<String, dynamic>> _roleSlotRef(
+    String clinicId,
+    String role,
+  ) {
+    return _db.collection('clinicStaffRoleSlots').doc('${clinicId}_$role');
+  }
+
   /// All profiles of the clinic (or only the active ones).
   Future<List<StaffProfile>> profiles({bool activeOnly = false}) => _guard(
     () async {
@@ -86,6 +93,130 @@ class ProfileService {
       return activeOnly ? list.where((p) => p.isActive).toList() : list;
     },
   );
+
+  /// Admin: initialize the clinic's one-receptionist and one-PT slots.
+  /// Existing profile documents and passwords are never modified.
+
+  /// Admin: initialize the clinic's one-receptionist and one-PT slots.
+  /// Existing profile documents and passwords are never modified.
+  Future<void> initializeClinicRoleSlots() => _guard(() async {
+    _requireAdmin();
+
+    final clinicId = _me.clinicId as String?;
+    if (clinicId == null || clinicId.isEmpty) {
+      throw ApiException(403, 'No clinic is assigned to this account.');
+    }
+
+    const roles = ['receptionist', 'pt'];
+
+    // Find existing profiles that still occupy their role slots.
+    final assignments = <String, String>{};
+
+    for (final role in roles) {
+      final snap = await _db
+          .collection('staffProfiles')
+          .where('clinicId', isEqualTo: clinicId)
+          .where('role', isEqualTo: role)
+          .get();
+
+      final eligible = snap.docs
+          .where((doc) => doc.data()['status'] != 'rejected')
+          .toList();
+
+      if (eligible.length != 1) {
+        throw ApiException(
+          409,
+          'Expected exactly one existing $role profile, '
+          'but found ${eligible.length}. Please review the clinic profiles.',
+        );
+      }
+
+      assignments[role] = eligible.first.id;
+    }
+
+    var createdAnySlot = false;
+
+    await _db.runTransaction((transaction) async {
+      createdAnySlot = false;
+
+      final profileSnapshots =
+          <String, DocumentSnapshot<Map<String, dynamic>>>{};
+      final slotSnapshots = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+
+      // Read all profile documents.
+      for (final entry in assignments.entries) {
+        final ref = _db.collection('staffProfiles').doc(entry.value);
+        profileSnapshots[entry.key] = await transaction.get(ref);
+      }
+
+      // Read all slot documents.
+      for (final role in roles) {
+        slotSnapshots[role] = await transaction.get(
+          _roleSlotRef(clinicId, role),
+        );
+      }
+
+      // Validate all existing profiles and slots before writing.
+      for (final role in roles) {
+        final profile = profileSnapshots[role]!;
+        final data = profile.data();
+
+        if (!profile.exists ||
+            data == null ||
+            data['clinicId'] != clinicId ||
+            data['role'] != role ||
+            data['status'] == 'rejected') {
+          throw ApiException(
+            409,
+            'The existing $role profile changed during initialization. '
+            'Please refresh and try again.',
+          );
+        }
+
+        final slot = slotSnapshots[role]!;
+
+        if (slot.exists) {
+          final slotData = slot.data()!;
+
+          if (slotData['profileId'] != assignments[role] ||
+              slotData['clinicId'] != clinicId ||
+              slotData['role'] != role) {
+            throw ApiException(
+              409,
+              'The $role slot is already assigned to a different profile. '
+              'Please review it before continuing.',
+            );
+          }
+        }
+      }
+
+      // Create only missing slots.
+      for (final role in roles) {
+        if (!slotSnapshots[role]!.exists) {
+          transaction.set(_roleSlotRef(clinicId, role), {
+            'clinicId': clinicId,
+            'role': role,
+            'profileId': assignments[role],
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+
+          createdAnySlot = true;
+        }
+      }
+    });
+
+    // Only log when at least one slot was actually created.
+    if (createdAnySlot) {
+      await AuditLog.record(
+        action: 'profile.role_slots_initialized',
+        clinicId: clinicId,
+        targetType: 'clinic',
+        targetId: clinicId,
+        targetName: 'Clinic staff role slots',
+        details: 'Initialized receptionist and PT role slots.',
+      );
+    }
+  });
 
   /// Live map of doctor id -> the date the doctor was marked "in".
   /// Use [isPresentToday] on the value (an old date means "out").
@@ -189,68 +320,141 @@ class ProfileService {
     }
 
     final clinicId = me.clinicId as String?;
-    if (clinicId == null) {
+    if (clinicId == null || clinicId.isEmpty) {
       throw ApiException(403, 'No clinic is assigned to this account.');
     }
 
     final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw ApiException(400, 'Please enter a profile name.');
+    }
+
     final status = isAdmin ? 'active' : 'pending';
     final salt = ProfileCrypto.newSalt();
     final ref = _db.collection('staffProfiles').doc();
-    final batch = _db.batch();
 
-    batch.set(ref, {
-      'clinicId': clinicId,
-      'name': cleanName,
-      'role': role,
-      'professionalType': role == 'pt'
-          ? 'Physical Therapist'
-          : professionalType,
-      'status': status,
-      'professions': (role == 'doctor' || role == 'pt')
-          ? professions
-          : <String>[],
-      'passwordSalt': salt,
-      'passwordHash': ProfileCrypto.hash(salt, password),
-      'createdByName': me.displayName,
-      'createdByRole': me.role,
-      'createdAt': FieldValue.serverTimestamp(),
+    final slotRef = role == 'doctor' ? null : _roleSlotRef(clinicId, role);
+
+    await _db.runTransaction((transaction) async {
+      // Read the slot before writing anything.
+      if (slotRef != null) {
+        final slot = await transaction.get(slotRef);
+
+        if (slot.exists) {
+          throw ApiException(
+            409,
+            role == 'pt'
+                ? 'This clinic already has a Physical Therapist profile. The existing account must be rejected before another can be created.'
+                : 'This clinic already has a Receptionist profile. The existing account must be rejected before another can be created.',
+          );
+        }
+      }
+
+      transaction.set(ref, {
+        'clinicId': clinicId,
+        'name': cleanName,
+        'role': role,
+        'professionalType': role == 'pt'
+            ? 'Physical Therapist'
+            : professionalType,
+        'status': status,
+        'professions': (role == 'doctor' || role == 'pt')
+            ? professions
+            : <String>[],
+        'passwordSalt': salt,
+        'passwordHash': ProfileCrypto.hash(salt, password),
+        'createdByName': me.displayName,
+        'createdByRole': me.role,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (slotRef != null) {
+        transaction.set(slotRef, {
+          'clinicId': clinicId,
+          'role': role,
+          'profileId': ref.id,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (status == 'active' && (role == 'doctor' || role == 'pt')) {
+        final providerType = role == 'pt'
+            ? 'Physical Therapist'
+            : professionalType;
+
+        transaction.set(
+          _db.collection('doctors').doc(ref.id),
+          _doctorCard(ref.id, clinicId, cleanName, providerType, professions),
+        );
+      }
     });
 
-    if (status == 'active' && (role == 'doctor' || role == 'pt')) {
-      final providerType = role == 'pt'
-          ? 'Physical Therapist'
-          : professionalType;
-      batch.set(
-        _db.collection('doctors').doc(ref.id),
-        _doctorCard(ref.id, clinicId, cleanName, providerType, professions),
-      );
-    }
-
-    AuditLog.addTo(
-      batch,
+    // Audit logging is best-effort and happens after the transaction.
+    await AuditLog.record(
       action: 'profile.created',
+      clinicId: clinicId,
       targetType: 'profile',
       targetId: ref.id,
       targetName: cleanName,
       details: '$role${status == 'pending' ? ', waiting for approval' : ''}',
     );
-
-    await batch.commit();
   });
 
   /// Admin: approve or reject a profile that is waiting.
-  Future<void> review(StaffProfile p, {required bool approve}) =>
-      _guard(() async {
-        _requireAdmin();
-        final batch = _db.batch();
-        batch.update(_db.collection('staffProfiles').doc(p.id), {
+
+  /// Admin: approve or reject a profile that is waiting.
+
+  /// Admin: approve or reject a profile that is waiting.
+  Future<void> review(StaffProfile p, {required bool approve}) => _guard(
+    () async {
+      _requireAdmin();
+
+      final profileRef = _db.collection('staffProfiles').doc(p.id);
+      final slotRef = (p.role == 'pt' || p.role == 'receptionist')
+          ? _roleSlotRef(p.clinicId, p.role)
+          : null;
+
+      await _db.runTransaction((transaction) async {
+        // Read everything before writing.
+        final profileSnapshot = await transaction.get(profileRef);
+
+        DocumentSnapshot<Map<String, dynamic>>? slotSnapshot;
+        if (slotRef != null) {
+          slotSnapshot = await transaction.get(slotRef);
+        }
+
+        final data = profileSnapshot.data();
+
+        if (!profileSnapshot.exists ||
+            data == null ||
+            data['clinicId'] != p.clinicId ||
+            data['role'] != p.role ||
+            data['status'] != 'pending') {
+          throw ApiException(
+            409,
+            'This profile is no longer waiting for approval. Refresh the page.',
+          );
+        }
+
+        if (!approve &&
+            slotSnapshot != null &&
+            slotSnapshot.exists &&
+            slotSnapshot.data()?['profileId'] != p.id) {
+          throw ApiException(
+            409,
+            'The role slot belongs to a different profile. '
+            'Please review the slot before rejecting this profile.',
+          );
+        }
+
+        transaction.update(profileRef, {
           'status': approve ? 'active' : 'rejected',
           'reviewedBy': _me.id,
           'reviewedAt': FieldValue.serverTimestamp(),
         });
+
         if (approve && (p.role == 'doctor' || p.role == 'pt')) {
-          batch.set(
+          transaction.set(
             _db.collection('doctors').doc(p.id),
             _doctorCard(
               p.id,
@@ -261,16 +465,26 @@ class ProfileService {
             ),
           );
         }
-        AuditLog.addTo(
-          batch,
-          action: approve ? 'profile.approved' : 'profile.rejected',
-          targetType: 'profile',
-          targetId: p.id,
-          targetName: p.name,
-          details: p.role,
-        );
-        await batch.commit();
+
+        // Release the slot only when the profile is rejected.
+        if (!approve &&
+            slotRef != null &&
+            slotSnapshot != null &&
+            slotSnapshot.exists) {
+          transaction.delete(slotRef);
+        }
       });
+
+      await AuditLog.record(
+        action: approve ? 'profile.approved' : 'profile.rejected',
+        clinicId: p.clinicId,
+        targetType: 'profile',
+        targetId: p.id,
+        targetName: p.name,
+        details: p.role,
+      );
+    },
+  );
 
   /// Admin: activate or deactivate a profile.
   Future<void> setActive(StaffProfile p, bool active) => _guard(() async {
@@ -366,9 +580,7 @@ class ProfileService {
     try {
       final response = await http
           .post(
-            Uri.parse(
-              '${BackendConfig.baseUrl}/api/profile/password/change',
-            ),
+            Uri.parse('${BackendConfig.baseUrl}/api/profile/password/change'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -470,4 +682,14 @@ class ProfileService {
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
+
+  Future<bool> isRoleSlotAvailable({
+    required String clinicId,
+    required String role,
+  }) async {
+    final slotRef = _roleSlotRef(clinicId, role);
+    final slot = await slotRef.get();
+
+    return !slot.exists;
+  }
 }

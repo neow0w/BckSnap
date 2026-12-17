@@ -34,10 +34,24 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
 
   final bool _isAdmin = AuthService().currentUser?.role == 'admin';
   String _role = 'doctor';
-  String _professionalType = 'Doctor';
   bool _hidden = true;
   bool _saving = false;
   String? _error;
+
+  bool _loadingRoles = true;
+  bool _receptionistAvailable = false;
+  bool _ptAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (_isAdmin) {
+      _loadRoleAvailability();
+    } else {
+      _loadingRoles = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -76,7 +90,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         name: '${_first.text.trim()} ${_last.text.trim()}',
         role: _role,
         password: _password.text,
-        professionalType: _professionalType,
+        professionalType: 'Doctor',
         professions: _role == 'doctor' ? _professions.toList() : [],
       );
       if (!mounted) return;
@@ -85,6 +99,8 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
             ? 'Doctor profile sent to the administrator for approval.'
             : _role == 'doctor'
             ? 'Doctor profile created.'
+            : _role == 'pt'
+            ? 'Physical Therapist profile created.'
             : 'Receptionist profile created.',
       );
     } on ApiException catch (e) {
@@ -104,6 +120,41 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
     }
   }
 
+  Future<void> _loadRoleAvailability() async {
+    try {
+      final clinicId = AuthService().currentUser?.clinicId;
+
+      if (clinicId == null || clinicId.isEmpty) {
+        throw Exception('Clinic ID is unavailable.');
+      }
+
+      final receptionistAvailable = await ProfileService().isRoleSlotAvailable(
+        clinicId: clinicId,
+        role: 'receptionist',
+      );
+
+      final ptAvailable = await ProfileService().isRoleSlotAvailable(
+        clinicId: clinicId,
+        role: 'pt',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _receptionistAvailable = receptionistAvailable;
+        _ptAvailable = ptAvailable;
+        _loadingRoles = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingRoles = false;
+        _error = 'Could not check available staff roles.';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -116,24 +167,34 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_loadingRoles)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: LinearProgressIndicator(),
+                  ),
                 DropdownButtonFormField<String>(
                   initialValue: _role,
                   decoration: const InputDecoration(
                     labelText: 'Profile role',
                     border: OutlineInputBorder(),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'doctor', child: Text('Doctor')),
-                    DropdownMenuItem(
-                      value: 'pt',
-                      child: Text('Physical Therapist'),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 'doctor',
+                      child: Text('Doctor'),
                     ),
-                    DropdownMenuItem(
-                      value: 'receptionist',
-                      child: Text('Receptionist'),
-                    ),
+                    if (_ptAvailable)
+                      const DropdownMenuItem(
+                        value: 'pt',
+                        child: Text('Physical Therapist'),
+                      ),
+                    if (_receptionistAvailable)
+                      const DropdownMenuItem(
+                        value: 'receptionist',
+                        child: Text('Receptionist'),
+                      ),
                   ],
-                  onChanged: _saving
+                  onChanged: _saving || _loadingRoles
                       ? null
                       : (v) => setState(() {
                           _role = v ?? 'doctor';
@@ -168,29 +229,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
                 ),
                 if (_role == 'doctor') ...[
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _professionalType,
-                    decoration: const InputDecoration(
-                      labelText: 'Professional type',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Doctor', child: Text('Doctor')),
-                      DropdownMenuItem(
-                        value: 'Physical Therapist',
-                        child: Text('Physical Therapist'),
-                      ),
-                    ],
-                    onChanged: _saving
-                        ? null
-                        : (value) {
-                            setState(() {
-                              _professionalType = value ?? 'Doctor';
-                              _professions.clear();
-                            });
-                          },
-                  ),
-                  const SizedBox(height: 12),
+
                   TextFormField(
                     controller: _profession,
                     decoration: const InputDecoration(

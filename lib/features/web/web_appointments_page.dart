@@ -278,6 +278,11 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
             child: ConstrainedBox(
               constraints: BoxConstraints(minWidth: c.maxWidth),
               child: DataTable(
+                horizontalMargin: 10,
+                columnSpacing: 12,
+                dataRowMinHeight: 52,
+                dataRowMaxHeight: 68,
+                headingRowHeight: 48,
                 columns: [
                   const DataColumn(label: Text('Reference')),
                   const DataColumn(label: Text('Patient')),
@@ -293,18 +298,48 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
                   for (final a in rows)
                     DataRow(
                       cells: [
-                        DataCell(Text(a.reference ?? '-')),
-                        DataCell(Text(a.patientName ?? a.userId)),
-                        DataCell(Text(a.doctorName ?? '-')),
-                        DataCell(Text(_when(context, a.scheduledAt))),
+                        DataCell(
+                          SizedBox(
+                            width: 100,
+                            child: Text(
+                              a.reference ?? '-',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          SizedBox(
+                            width: 120,
+                            child: Text(
+                              a.patientName ?? a.userId,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          SizedBox(
+                            width: 90,
+                            child: Text(
+                              a.doctorName ?? '-',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          SizedBox(
+                            width: 145,
+                            child: Text(
+                              _when(context, a.scheduledAt),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
                         DataCell(
                           Text(a.mode == 'online' ? 'Online' : 'In person'),
                         ),
                         DataCell(_statusChip(a.status)),
                         if (widget.isReception) DataCell(_referralAction(a)),
-                        DataCell(
-                          widget.isReception ? _actions(a) : _doctorActions(a),
-                        ),
+                        DataCell(_actions(a)),
                       ],
                     ),
                 ],
