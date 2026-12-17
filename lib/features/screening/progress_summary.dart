@@ -1,10 +1,25 @@
 import '../../models/screening.dart';
 import 'screening_result.dart';
 
-/// Settings for the monthly check. Confirm the numbers with your adviser.
+/// Settings for repeat screenings. Confirm the numbers with your adviser.
 class ProgressRules {
-  // A new screening is suggested this many days after the last one.
-  static const int intervalDays = 30;
+  // A new screening is suggested this many months after the last one.
+  static const int intervalMonths = 3;
+
+  // After this many months without one, a screening is required.
+  static const int requiredMonths = 6;
+
+  /// Same day [months] later (31 Aug + 6 months = the last day of February).
+  static DateTime addMonths(DateTime d, int months) {
+    final lastDay = DateTime(d.year, d.month + months + 1, 0).day;
+    return DateTime(
+      d.year,
+      d.month + months,
+      d.day > lastDay ? lastDay : d.day,
+      d.hour,
+      d.minute,
+    );
+  }
 
   // A change in the highest ATR smaller than this counts as "about the
   // same" (scoliometer readings vary a little from one measurement to the next).
@@ -36,10 +51,24 @@ class ProgressSummary {
     return Trend.same;
   }
 
-  DateTime? get nextDue =>
-      latest?.createdAt.add(const Duration(days: ProgressRules.intervalDays));
+  DateTime? get nextDue => latest == null
+      ? null
+      : ProgressRules.addMonths(
+          latest!.createdAt,
+          ProgressRules.intervalMonths,
+        );
+
+  DateTime? get requiredBy => latest == null
+      ? null
+      : ProgressRules.addMonths(
+          latest!.createdAt,
+          ProgressRules.requiredMonths,
+        );
 
   bool get isDue => nextDue != null && !DateTime.now().isBefore(nextDue!);
+
+  bool get isRequired =>
+      requiredBy != null && !DateTime.now().isBefore(requiredBy!);
 
   int get daysLeft {
     final d = nextDue?.difference(DateTime.now()).inDays ?? 0;

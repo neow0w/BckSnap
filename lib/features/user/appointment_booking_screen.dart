@@ -3,7 +3,11 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../services/api_client.dart';
+import '../../services/auth_service.dart';
 import '../../services/clinic_service.dart';
+import '../../services/screening_service.dart';
+import '../screening/progress_summary.dart';
+import 'patient_picker.dart';
 
 import 'dart:typed_data';
 
@@ -19,16 +23,90 @@ class AppointmentBookingScreen extends StatefulWidget {
       _AppointmentBookingScreenState();
 }
 
-class _AppointmentBookingScreenState
-    extends State<AppointmentBookingScreen> {
+class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
   final ClinicService _service = ClinicService();
   final ImagePicker _imagePicker = ImagePicker();
 
   XFile? _referralImage;
 
-  bool get _requiresReferral {
-    return _doctor?.requiresReferral == true ||
-        _doctor?.professionalType == 'Physical Therapist';
+  // Booking rules for the selected person.
+  bool? _firstBooking; // null while loading
+  bool _screeningRequired = false; // 6 months or more since the last one
+  bool _hasRecentScreening = false;
+  bool? _wantsTherapist; // asked on a first booking
+  bool? _hasReferral; // asked on a first booking
+  String? _rulesError;
+  int _rulesLoad = 0;
+
+  bool _isTherapist(ClinicDoctor d) =>
+      d.requiresReferral || d.professionalType == 'Physical Therapist';
+
+  bool get _requiresReferral =>
+      (_doctor != null && _isTherapist(_doctor!)) ||
+      (_firstBooking == true && _hasReferral == true);
+
+  bool get _canBook {
+    if (_firstBooking == null) return false;
+    if (_firstBooking == false) return !_screeningRequired;
+    if (_wantsTherapist == null || _hasReferral == null) return false;
+    if (_hasReferral!) return true;
+    // No referral: no therapist, and a doctor only after a screening.
+    return !_wantsTherapist! && _hasRecentScreening;
+  }
+
+  /// On a first booking, only the kind of professional that was asked for.
+  List<ClinicDoctor> _visibleDoctors(ClinicInfo clinic) => [
+    for (final d in clinic.doctors)
+      if (_firstBooking != true || _isTherapist(d) == _wantsTherapist) d,
+  ];
+
+  Future<void> _loadRules() async {
+    final load = ++_rulesLoad;
+    setState(() {
+      _firstBooking = null;
+      _wantsTherapist = null;
+      _hasReferral = null;
+      _referralImage = null;
+      _rulesError = null;
+    });
+    try {
+      final appointments = await _service.appointments();
+      final screenings = await ScreeningService().myScreenings();
+      if (!mounted || load != _rulesLoad) return;
+      final summary = ProgressSummary(screenings);
+      setState(() {
+        _firstBooking = !appointments.any(
+          (a) =>
+              !const ['cancelled', 'rejected', 'declined'].contains(a.status),
+        );
+        _screeningRequired = summary.isRequired;
+        _hasRecentScreening = !summary.isEmpty && !summary.isRequired;
+      });
+      await _resetDoctor();
+    } catch (_) {
+      // Never skip the rules just because they could not be checked.
+      if (mounted && load == _rulesLoad) {
+        setState(() => _rulesError = 'Could not check your booking history.');
+      }
+    }
+  }
+
+  Future<void> _resetDoctor() async {
+    final clinic = _clinic;
+    if (clinic == null) return;
+    final doctors = _visibleDoctors(clinic);
+    await _chooseDoctor(doctors.length == 1 ? doctors.single : null);
+  }
+
+  Future<void> _chooseDoctor(ClinicDoctor? doctor) async {
+    final clinic = _clinic!;
+    setState(() {
+      _doctor = doctor;
+      _referralImage = null;
+      final modes = _availableModes(clinic, doctor);
+      _mode = modes.isEmpty ? null : modes.first;
+    });
+    await _loadSlots();
   }
 
   ClinicInfo? _clinic;
@@ -46,19 +124,15 @@ class _AppointmentBookingScreenState
   void initState() {
     super.initState();
     _loadClinic();
+    _loadRules();
   }
 
   Future<void> _loadClinic() async {
     try {
       final clinic = await _service.clinic(widget.clinicId);
       if (!mounted) return;
-      setState(() {
-        _clinic = clinic;
-        _doctor = clinic.doctors.length == 1 ? clinic.doctors.single : null;
-        final modes = _availableModes(clinic, _doctor);
-        _mode = modes.isEmpty ? null : modes.first;
-      });
-      await _loadSlots();
+      setState(() => _clinic = clinic);
+      await _resetDoctor();
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -194,8 +268,8 @@ class _AppointmentBookingScreenState
         mode: mode,
         startsAt: slot.startsAt,
         referralImageBytes: _requiresReferral
-          ? await _compressReferralImage(_referralImage!)
-          : null,
+            ? await _compressReferralImage(_referralImage!)
+            : null,
       );
       if (!mounted) return;
       await showDialog<void>(
@@ -303,244 +377,383 @@ class _AppointmentBookingScreenState
                         ),
                       ),
                     const SizedBox(height: 24),
-                    Text(
-                      '1. Choose a doctor',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    PatientPicker(
+                      label: 'Who is this appointment for?',
+                      enabled: !_submitting,
+                      // The rules and any referral belong to one person.
+                      onChanged: _loadRules,
                     ),
-                    const SizedBox(height: 8),
-                    if (clinic.doctors.isEmpty)
-                      const Text(
-                        'No doctors are currently available for booking.',
-                      )
-                    else
-                      DropdownButtonFormField<ClinicDoctor>(
-                        initialValue: _doctor,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          labelText: 'Doctor',
-                        ),
-                        items: [
-                          for (final doctor in clinic.doctors)
-                            DropdownMenuItem(
-                              value: doctor,
-                              child: Text(
-                                '${doctor.name ?? 'Doctor'}${doctor.isDemo ? ' — DEMO' : ' · ${doctor.isPresentToday ? 'In clinic today' : 'Not in today'}'}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: (doctor) {
-                          setState(() {
-                            _doctor = doctor;
-                            _referralImage = null;
-                            final modes = _availableModes(clinic, doctor);
-                            _mode = modes.isEmpty ? null : modes.first;
-                          });
-                          _loadSlots();
-                        },
-                      ),
                     const SizedBox(height: 20),
-                    Text(
-                      '2. Choose an appointment type',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final mode in _availableModes(clinic, _doctor))
-                          ChoiceChip(
-                            label: Text(_modeLabel(clinic, mode)),
-                            selected: _mode == mode,
-                            onSelected: (_) {
-                              setState(() => _mode = mode);
-                              _loadSlots();
-                            },
-                          ),
-                      ],
-                    ),
-                    if (!clinic.supportsPhysical && !clinic.supportsOnline) ...[
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Real appointments are not yet configured for this clinic. Marked DEMO appointment types below are fictional test options only.',
-                      ),
-                    ],
-                    if (_requiresReferral) ...[
-                      const SizedBox(height: 20),
+                    ..._ruleWidgets(),
+                    if (_canBook) ...[
                       Text(
-                        'Doctor\'s Referral (Required)',
+                        '1. Choose a doctor',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Please upload a photo of the referral provided by your previous doctor.',
-                      ),
-                      const SizedBox(height: 12),
-                      if (_referralImage != null)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: FutureBuilder<Uint8List>(
-                            future: _referralImage!.readAsBytes(),
-                            builder: (context, snapshot) {
-                              if (snapshot.hasData) {
-                                return Image.memory(
-                                  snapshot.data!,
-                                  height: 180,
-                                  width: double.infinity,
-                                  fit: BoxFit.contain,
-                                );
-                              }
-                              return const SizedBox(
-                                height: 100,
-                                child: Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              );
-                            },
+                      if (_visibleDoctors(clinic).isEmpty)
+                        Text(
+                          _firstBooking == true && _wantsTherapist == true
+                              ? 'This clinic has no physical therapist to book.'
+                              : 'No doctors are currently available for booking.',
+                        )
+                      else
+                        DropdownButtonFormField<ClinicDoctor>(
+                          key: ValueKey('$_wantsTherapist-${_doctor?.id}'),
+                          initialValue: _doctor,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            labelText: 'Doctor',
                           ),
+                          items: [
+                            for (final doctor in _visibleDoctors(clinic))
+                              DropdownMenuItem(
+                                value: doctor,
+                                child: Text(
+                                  '${doctor.name ?? 'Doctor'}${doctor.isDemo ? ' — DEMO' : ' · ${doctor.isPresentToday ? 'In clinic today' : 'Not in today'}'}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _chooseDoctor,
                         ),
-                      OutlinedButton.icon(
-                        onPressed: _submitting ? null : _pickReferralImage,
-                        icon: const Icon(Icons.upload_file),
-                        label: Text(
-                          _referralImage == null
-                              ? 'Upload referral image'
-                              : 'Change referral image',
-                        ),
-                      ),
-                      if (_referralImage != null)
-                        TextButton.icon(
-                          onPressed: _submitting
-                              ? null
-                              : () => setState(() => _referralImage = null),
-                          icon: const Icon(Icons.delete_outline),
-                          label: const Text('Remove image'),
-                        ),
-                    ],
-                    const SizedBox(height: 20),
-                    Text(
-                      '3. Choose a date',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: _selectDate,
-                      icon: const Icon(Icons.calendar_today_outlined),
-                      label: Text(
-                        MaterialLocalizations.of(context)
-                            .formatMediumDate(_date),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      '4. Choose an available time',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    if (_loadingSlots)
-                      const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(20),
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
-                    else if (_slots.isEmpty)
+                      const SizedBox(height: 20),
                       Text(
-                        _doctor == null
-                            ? 'Appointments are not yet available because no doctors have been configured.'
-                            : _mode == null
-                            ? 'Appointments are not yet available because no visit type has been confirmed.'
-                            : 'No available times are published for this doctor, visit type, and date. The clinic must configure a schedule before booking.',
-                      )
-                    else
+                        '2. Choose an appointment type',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
-                        runSpacing: 8,
                         children: [
-                          for (final slot in _slots)
+                          for (final mode in _availableModes(clinic, _doctor))
                             ChoiceChip(
-                              label: Text(
-                                MaterialLocalizations.of(context)
-                                    .formatTimeOfDay(
-                                      TimeOfDay.fromDateTime(slot.startsAt),
-                                    ),
-                              ),
-                              selected: _selectedSlot == slot,
-                              onSelected: (_) =>
-                                  setState(() => _selectedSlot = slot),
+                              label: Text(_modeLabel(clinic, mode)),
+                              selected: _mode == mode,
+                              onSelected: (_) {
+                                setState(() => _mode = mode);
+                                _loadSlots();
+                              },
                             ),
                         ],
                       ),
-                    if (_selectedSlot != null) ...[
-                      const SizedBox(height: 20),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '5. Review request',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 8),
-                              Text('Clinic: ${clinic.name}'),
-                              Text('Doctor: ${_doctor?.name ?? 'Unavailable'}'),
-                              Text('Visit: ${_modeLabel(clinic, _mode!)}'),
-                              if (_doctor?.isDemo == true)
-                                const Text(
-                                  'DEMO booking — fictional data; online mode is simulated only.',
-                                ),
-                              Text(
-                                MaterialLocalizations.of(context)
-                                    .formatMediumDate(_date),
-                              ),
-                              Text(
-                                MaterialLocalizations.of(context)
-                                    .formatTimeOfDay(
-                                      TimeOfDay.fromDateTime(
-                                        _selectedSlot!.startsAt,
-                                      ),
-                                    ),
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'The clinic will confirm or reject your request.',
-                              ),
-                            ],
+                      if (!clinic.supportsPhysical &&
+                          !clinic.supportsOnline) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Real appointments are not yet configured for this clinic. Marked DEMO appointment types below are fictional test options only.',
+                        ),
+                      ],
+                      if (_requiresReferral) ...[
+                        const SizedBox(height: 20),
+                        Text(
+                          'Doctor\'s Referral (Required)',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Please upload a photo of the referral provided by your previous doctor.',
+                        ),
+                        const SizedBox(height: 12),
+                        if (_referralImage != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: FutureBuilder<Uint8List>(
+                              future: _referralImage!.readAsBytes(),
+                              builder: (context, snapshot) {
+                                if (snapshot.hasData) {
+                                  return Image.memory(
+                                    snapshot.data!,
+                                    height: 180,
+                                    width: double.infinity,
+                                    fit: BoxFit.contain,
+                                  );
+                                }
+                                return const SizedBox(
+                                  height: 100,
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: _submitting ? null : _pickReferralImage,
+                          icon: const Icon(Icons.upload_file),
+                          label: Text(
+                            _referralImage == null
+                                ? 'Upload referral image'
+                                : 'Change referral image',
                           ),
                         ),
-                      ),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
+                        if (_referralImage != null)
+                          TextButton.icon(
+                            onPressed: _submitting
+                                ? null
+                                : () => setState(() => _referralImage = null),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Remove image'),
+                          ),
+                      ],
+                      const SizedBox(height: 20),
                       Text(
-                        _error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                        '3. Choose a date',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _selectDate,
+                        icon: const Icon(Icons.calendar_today_outlined),
+                        label: Text(
+                          MaterialLocalizations.of(context)
+                              .formatMediumDate(_date),
                         ),
                       ),
+                      const SizedBox(height: 20),
+                      Text(
+                        '4. Choose an available time',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      if (_loadingSlots)
+                        const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(20),
+                            child: CircularProgressIndicator(),
+                          ),
+                        )
+                      else if (_slots.isEmpty)
+                        Text(
+                          _doctor == null
+                              ? 'Appointments are not yet available because no doctors have been configured.'
+                              : _mode == null
+                              ? 'Appointments are not yet available because no visit type has been confirmed.'
+                              : 'No available times are published for this doctor, visit type, and date. The clinic must configure a schedule before booking.',
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final slot in _slots)
+                              ChoiceChip(
+                                label: Text(
+                                  MaterialLocalizations.of(context)
+                                      .formatTimeOfDay(
+                                        TimeOfDay.fromDateTime(slot.startsAt),
+                                      ),
+                                ),
+                                selected: _selectedSlot == slot,
+                                onSelected: (_) =>
+                                    setState(() => _selectedSlot = slot),
+                              ),
+                          ],
+                        ),
+                      if (_selectedSlot != null) ...[
+                        const SizedBox(height: 20),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '5. Review request',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Patient: ${AuthService().currentUser?.displayName ?? ''}',
+                                ),
+                                Text('Clinic: ${clinic.name}'),
+                                Text(
+                                  'Doctor: ${_doctor?.name ?? 'Unavailable'}',
+                                ),
+                                Text('Visit: ${_modeLabel(clinic, _mode!)}'),
+                                if (_doctor?.isDemo == true)
+                                  const Text(
+                                    'DEMO booking — fictional data; online mode is simulated only.',
+                                  ),
+                                Text(
+                                  MaterialLocalizations.of(context)
+                                      .formatMediumDate(_date),
+                                ),
+                                Text(
+                                  MaterialLocalizations.of(context)
+                                      .formatTimeOfDay(
+                                        TimeOfDay.fromDateTime(
+                                          _selectedSlot!.startsAt,
+                                        ),
+                                      ),
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'The clinic will confirm or reject your request.',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        onPressed:
+                            _submitting ||
+                                _selectedSlot == null ||
+                                _slots.isEmpty
+                            ? null
+                            : _submit,
+                        child: _submitting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Request appointment'),
+                      ),
                     ],
-                    const SizedBox(height: 20),
-                    FilledButton(
-                      onPressed:
-                          _submitting || _selectedSlot == null || _slots.isEmpty
-                          ? null
-                          : _submit,
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Request appointment'),
-                    ),
                   ],
                 ),
               ),
             ),
     );
+  }
+
+  /// Questions and blocks shown before the booking steps.
+  List<Widget> _ruleWidgets() {
+    final title = Theme.of(context).textTheme.titleMedium;
+
+    if (_rulesError != null) {
+      return [
+        Text(_rulesError!),
+        TextButton.icon(
+          onPressed: _loadRules,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Try again'),
+        ),
+      ];
+    }
+    if (_firstBooking == null) return [const LinearProgressIndicator()];
+
+    if (_firstBooking == false) {
+      if (!_screeningRequired) return const [];
+      return [
+        _blocked(
+          'It has been 6 months or more since the last screening. Please '
+              'screen again before booking.',
+          'Screen now',
+          _screenFirst,
+        ),
+      ];
+    }
+
+    Widget question(
+      String text,
+      bool? value,
+      String yes,
+      String no,
+      ValueChanged<bool> pick,
+    ) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(text, style: title),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: Text(yes),
+              selected: value == true,
+              onSelected: _submitting ? null : (_) => pick(true),
+            ),
+            ChoiceChip(
+              label: Text(no),
+              selected: value == false,
+              onSelected: _submitting ? null : (_) => pick(false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+      ],
+    );
+
+    return [
+      question(
+        'Who are you looking for?',
+        _wantsTherapist,
+        'Physical therapist',
+        'Doctor',
+        (v) {
+          setState(() => _wantsTherapist = v);
+          _resetDoctor();
+        },
+      ),
+      if (_wantsTherapist != null)
+        question(
+          "Do you have a doctor's referral?",
+          _hasReferral,
+          'Yes',
+          'No',
+          (v) {
+            setState(() {
+              _hasReferral = v;
+              _referralImage = null;
+            });
+          },
+        ),
+      if (_wantsTherapist == true && _hasReferral == false)
+        _blocked(
+          "A physical therapist can only be booked with a doctor's referral. "
+              'Please see a doctor first.',
+          'Book a doctor instead',
+          () {
+            setState(() => _wantsTherapist = false);
+            _resetDoctor();
+          },
+        ),
+      if (_wantsTherapist == false &&
+          _hasReferral == false &&
+          !_hasRecentScreening)
+        _blocked(
+          'Without a referral, please do a screening before booking.',
+          'Screen now',
+          _screenFirst,
+        ),
+    ];
+  }
+
+  Widget _blocked(String text, String action, VoidCallback onPressed) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: onPressed, child: Text(action)),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _screenFirst() async {
+    await context.push('/screening/for');
+    if (mounted) await _loadRules();
   }
 
   Widget _errorView() => Center(

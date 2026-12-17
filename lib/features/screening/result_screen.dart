@@ -48,7 +48,7 @@ class ResultScreen extends StatelessWidget {
               'below ${ResultRules.borderlineAtr.toStringAsFixed(0)}°. No '
               'immediate concern was found.',
           next:
-              'Repeat the screening every month. If you notice uneven '
+              'Repeat the screening every 3 months. If you notice uneven '
               'shoulders, a prominent shoulder blade or back pain, ask a '
               'clinician.',
         );

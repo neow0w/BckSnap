@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/image_compress.dart';
+import '../features/screening/progress_summary.dart';
 import '../models/screening.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
@@ -39,6 +40,7 @@ class ScreeningService {
       batch.set(ref, {
         'userId': me.id,
         'patientProfileId': AuthService().activePatientProfile?.id,
+        'patientName': me.displayName,
         'angle': angle,
         'hasScoliosis': angle >= _referAtr,
         'hasPhoto': small != null,
@@ -84,33 +86,54 @@ class ScreeningService {
     }
   }
 
-  /// Leaves a "monthly check-up" notification for this screening (once).
-  Future<void> createDueReminder(Screening latest) async {
-    final me = AuthService().currentUser;
+  /// Leaves a notification for every person on this account whose screening
+  /// is due (3 months) or required (6 months). Each is sent only once.
+  Future<void> sendReminders() async {
+    final me = AuthService().accountUser;
     if (me == null) return;
     try {
+      final screenings = await screeningsOf(me.id);
+      // Newest first, so the first one seen is each person's latest.
+      final latest = <String?, Screening>{};
+      for (final s in screenings.where((s) => s.forSelf)) {
+        latest.putIfAbsent(s.patientProfileId, () => s);
+      }
       final existing = await _db
           .collection('notifications')
           .where('userId', isEqualTo: me.id)
           .get();
-      final already = existing.docs.any(
-        (d) => d.data()['screeningId'] == latest.id,
-      );
-      if (already) return;
-      await _db.collection('notifications').doc('due_${latest.id}').set({
-        'userId': me.id,
-        'screeningId': latest.id,
-        'appointmentId': '',
-        'eventType': 'screening_due',
-        'title': 'Time for your monthly check-up',
-        'message':
-            'It has been a month since your last screening. Repeat the '
-            'screening and scoliometer reading to see how you are doing.',
-        'read': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      final sent = {for (final d in existing.docs) d.id};
+
+      for (final s in latest.values) {
+        final status = ProgressSummary([s]);
+        if (!status.isDue) continue;
+        final required = status.isRequired;
+        final id = '${required ? 'required' : 'due'}_${s.id}';
+        if (sent.contains(id)) continue;
+        final who = s.patientProfileId == null
+            ? 'you'
+            : s.patientName ?? 'your family member';
+        await _db.collection('notifications').doc(id).set({
+          'userId': me.id,
+          'screeningId': s.id,
+          'appointmentId': '',
+          'eventType': 'screening_due',
+          'title': required
+              ? 'Screening required for $who'
+              : 'Time for a check-up for $who',
+          'message': required
+              ? 'It has been 6 months since the last screening. A new one is '
+                    'required before booking.'
+              : 'It has been 3 months since the last screening. Please screen '
+                    'again.',
+          'read': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
     } on FirebaseException {
-      // A reminder is a nice-to-have: never block the home screen on it.
+      // Reminders must never block the screen that asked for them.
+    } on ApiException {
+      // Same as above.
     }
   }
 

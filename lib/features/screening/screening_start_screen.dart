@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme.dart';
+import '../../services/auth_service.dart';
+import '../user/patient_picker.dart';
 import '../../services/screening_draft.dart';
 import '../../services/screening_service.dart';
 import 'questionnaire_data.dart';
@@ -20,10 +22,27 @@ class _ScreeningStartScreenState extends State<ScreeningStartScreen> {
   void initState() {
     super.initState();
     ScreeningDraft.clear(); // every screening starts from a clean draft
-    _load();
+    _checkProfiles();
+  }
+
+  bool _choosing = false;
+
+  /// With family profiles, ask who is being screened before starting.
+  Future<void> _checkProfiles() async {
+    var ask = true; // if loading fails, the picker offers a retry
+    try {
+      ask = (await AuthService().loadPatientProfiles()).isNotEmpty;
+    } catch (_) {}
+    if (!mounted) return;
+    if (ask) {
+      setState(() => _choosing = true);
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    if (_choosing) setState(() => _choosing = false);
     try {
       // Newest first, and only the account owner's own screenings.
       final list = await ScreeningService().myScreenings();
@@ -57,6 +76,27 @@ class _ScreeningStartScreenState extends State<ScreeningStartScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_choosing) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('New screening')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.all(24),
+                children: [
+                  const PatientPicker(label: 'Who are you screening?'),
+                  const SizedBox(height: 20),
+                  FilledButton(onPressed: _load, child: const Text('Continue')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return const Scaffold(
       body: Center(child: CircularProgressIndicator(color: AppColors.primary)),
     );

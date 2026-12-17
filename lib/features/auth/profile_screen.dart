@@ -177,7 +177,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = _auth.currentUser;
+    final user = _auth.ownUser;
 
     return Scaffold(
       appBar: AppBar(
@@ -204,6 +204,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       _headerCard(user.name, user.role),
                       const SizedBox(height: 12),
                       if (user.role == 'user') ...[
+                        _row(
+                          icon: Icons.family_restroom_outlined,
+                          title: 'Family profiles',
+                          onTap: () => context.push('/profile/family'),
+                        ),
                         _row(
                           icon: Icons.assignment_outlined,
                           title: 'My health information',
@@ -460,7 +465,7 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = _auth.currentUser;
+    final user = _auth.ownUser;
 
     return Scaffold(
       appBar: AppBar(

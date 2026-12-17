@@ -68,6 +68,10 @@ class PatientProfileService {
     return doc.id;
   }
 
+  Future<void> updateProfile(PatientProfile profile) async {
+    await _profiles.doc(profile.id).update(profile.toMap());
+  }
+
   Future<void> deleteProfile(String profileId) async {
     await _profiles.doc(profileId).delete();
   }

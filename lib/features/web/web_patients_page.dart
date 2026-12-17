@@ -155,6 +155,15 @@ class _WebPatientsPageState extends State<WebPatientsPage> {
     };
   }
 
+  String? _personId; // family profile shown (null = account holder)
+
+  String _personName(Screening s) {
+    final q = s.details?['questionnaire'];
+    return s.patientName ??
+        (q is Map ? q['full_name'] as String? : null) ??
+        (s.patientProfileId == null ? 'Account holder' : 'Family member');
+  }
+
   Widget _detail(_Patient p) {
     return FutureBuilder<List<Screening>>(
       future: _future,
@@ -163,7 +172,18 @@ class _WebPatientsPageState extends State<WebPatientsPage> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) return Center(child: Text(_errorText(snap.error)));
-        final list = (snap.data ?? []).where((s) => s.forSelf).toList();
+        final all = (snap.data ?? []).where((s) => s.forSelf).toList();
+        // One account can hold several people: never mix their results.
+        final people = <String?, String>{
+          for (final s in all) s.patientProfileId: _personName(s),
+        };
+        final personId = people.containsKey(_personId)
+            ? _personId
+            : (all.isEmpty ? null : all.first.patientProfileId);
+        final list = [
+          for (final s in all)
+            if (s.patientProfileId == personId) s,
+        ];
         final summary = ProgressSummary(list);
         return ListView(
           padding: const EdgeInsets.all(20),
@@ -174,6 +194,20 @@ class _WebPatientsPageState extends State<WebPatientsPage> {
                   ?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
+            if (people.length > 1) ...[
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final e in people.entries)
+                    ChoiceChip(
+                      label: Text(e.value),
+                      selected: e.key == personId,
+                      onSelected: (_) => setState(() => _personId = e.key),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             if (list.isEmpty)
               const Card(
                 child: Padding(

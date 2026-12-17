@@ -103,7 +103,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Do your first screening. Repeat it every month and your '
+                'Do your first screening. Repeat it every 3 months and your '
                 'progress will show here.',
                 textAlign: TextAlign.center,
               ),
@@ -158,7 +158,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
         Colors.blueGrey,
         'First screening saved',
         'Your highest trunk rotation was ${_deg(latest.angle)}. Screen '
-            'again in a month to see how it changes.',
+            'again in 3 months to see how it changes.',
       ),
       Trend.improved => (
         Icons.trending_down,
@@ -225,7 +225,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 Expanded(
                   child: Text(
                     due
-                        ? 'Time for your monthly check-up'
+                        ? (s.isRequired
+                              ? 'Screening required now'
+                              : 'Time for your 3-month check-up')
                         : 'Next check-up in ${s.daysLeft} days',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),

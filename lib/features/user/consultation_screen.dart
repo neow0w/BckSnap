@@ -63,9 +63,11 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
         widget.appointmentId,
       );
 
-      final screenings = await _screeningService.screeningsOf(
-        appointment.userId,
-      );
+      // Only the person this appointment is for, not the whole family.
+      final screenings =
+          (await _screeningService.screeningsOf(appointment.userId))
+              .where((s) => s.patientProfileId == appointment.patientProfileId)
+              .toList();
 
       if (!mounted) return;
 

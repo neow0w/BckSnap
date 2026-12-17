@@ -50,6 +50,10 @@ class AuthService extends ChangeNotifier {
   PatientProfile? get activePatientProfile => _patientProfile;
   AppUser? get currentUser => _user;
   AppUser? get accountUser => _account;
+
+  /// The person who owns the login. For a parent this stays the parent even
+  /// while a family profile is selected.
+  AppUser? get ownUser => _account?.role == 'user' ? _account : _user;
   bool get isLoggedIn => _user != null;
 
   /// Returns the Firebase ID token of the currently authenticated user.
@@ -131,6 +135,11 @@ class AuthService extends ChangeNotifier {
     _patientProfile = patient;
     _apply();
     notifyListeners();
+  }
+
+  Future<void> updatePatientProfile(PatientProfile patient) async {
+    await _patientProfileService.updateProfile(patient);
+    if (_patientProfile?.id == patient.id) selectPatientProfile(patient);
   }
 
   Future<String> addPatientProfile({
@@ -342,7 +351,8 @@ class AuthService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    _patientProfile = null;
+    // Reloading the same account keeps the selected family profile.
+    if (_account?.id != shown.id) _patientProfile = null;
     _account = shown;
     _apply();
   }

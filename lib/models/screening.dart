@@ -23,7 +23,13 @@ class Screening {
     this.details,
     this.forSelf = true,
     this.subject,
+    this.patientProfileId,
+    this.patientName,
   });
+
+  /// The family profile screened (null = the account holder).
+  final String? patientProfileId;
+  final String? patientName;
 
   /// The screened person's name when it was for someone else.
   String? get subjectName {
@@ -48,6 +54,8 @@ class Screening {
     details: m['details'] is Map
         ? Map<String, dynamic>.from(m['details'] as Map)
         : null,
+    patientProfileId: m['patientProfileId'] as String?,
+    patientName: m['patientName'] as String?,
     forSelf: m['forSelf'] != false, // older screenings were all for the owner
     subject: m['subject'] is Map
         ? Map<String, dynamic>.from(m['subject'] as Map)

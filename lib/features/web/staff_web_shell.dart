@@ -58,11 +58,6 @@ class StaffWebShell extends StatelessWidget {
     return best;
   }
 
-  Future<void> _logout(BuildContext context) async {
-    await AuthService().logout();
-    if (context.mounted) context.go('/login');
-  }
-
   @override
   Widget build(BuildContext context) {
     final user = AuthService().currentUser;
@@ -90,11 +85,6 @@ class StaffWebShell extends StatelessWidget {
               actions: [
                 const StaffNotificationBell(),
                 StaffSettingsMenu(roleLabel: roleLabel, avatarRadius: 14),
-                IconButton(
-                  tooltip: 'Log out',
-                  onPressed: () => _logout(context),
-                  icon: const Icon(Icons.logout),
-                ),
               ],
             ),
             drawer: Drawer(
@@ -167,32 +157,38 @@ class StaffWebShell extends StatelessWidget {
                       label: Text(d.label),
                     ),
                 ],
-                trailing: Expanded(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const StaffNotificationBell(),
-                          StaffSettingsMenu(
-                            roleLabel: roleLabel,
-                            showName: extended,
-                          ),
-                          IconButton(
-                            tooltip: 'Log out',
-                            onPressed: () => _logout(context),
-                            icon: const Icon(Icons.logout),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
               ),
               const VerticalDivider(width: 1),
-              Expanded(child: child),
+              Expanded(
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 64,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            const StaffNotificationBell(),
+                            const SizedBox(width: 8),
+                            StaffSettingsMenu(
+                              roleLabel: roleLabel,
+                              avatarRadius: 16,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Divider(
+                      height: 1,
+                      color:
+                          Theme.of(context).dividerTheme.color ??
+                          Theme.of(context).dividerColor,
+                    ),
+                    Expanded(child: child),
+                  ],
+                ),
+              ),
             ],
           ),
         );

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../features/admin/admin_screen.dart';
 import '../features/admin/audit_log_screen.dart';
 import '../features/auth/edit_profile_screen.dart';
+import '../features/auth/family_profiles_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/privacy_notice.dart';
 import '../features/auth/profile_screen.dart';
@@ -340,6 +341,10 @@ final List<RouteBase> _mobileRoutes = [
       ),
       GoRoute(path: '/messages', builder: (c, s) => const MessagesHubScreen()),
       GoRoute(path: '/profile', builder: (c, s) => const ProfileScreen()),
+      GoRoute(
+        path: '/profile/family',
+        builder: (c, s) => const FamilyProfilesScreen(),
+      ),
       GoRoute(
         path: '/profile/health',
         builder: (c, s) => const HealthInfoScreen(),

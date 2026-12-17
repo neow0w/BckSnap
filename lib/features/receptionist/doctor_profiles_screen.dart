@@ -206,7 +206,7 @@ class _DoctorProfilesScreenState extends State<DoctorProfilesScreen> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (d.isDoctor && d.isActive) ...[
+            if ((d.role == 'doctor' || d.role == 'pt') && d.isActive) ...[
               if (_canToggle) ...[
                 Text(
                   isPresentToday(_presentOn[d.id]) ? 'In' : 'Out',

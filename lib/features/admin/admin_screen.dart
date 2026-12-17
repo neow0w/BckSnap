@@ -34,6 +34,38 @@ class _AdminScreenState extends State<AdminScreen> {
     _load();
   }
 
+  Future<void> _initializeRoleSlots() async {
+    try {
+      setState(() {
+        _workingId = 'initialize_slots';
+        _error = null;
+      });
+
+      await _service.initializeClinicRoleSlots();
+
+      if (!mounted) return;
+
+      AppToast.success('Receptionist and PT role slots initialized.');
+
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) {
+        AppToast.error('Initialization failed', e.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        AppToast.error(
+          'Initialization failed',
+          'Could not initialize the staff role slots.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _workingId = null);
+      }
+    }
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -166,6 +198,13 @@ class _AdminScreenState extends State<AdminScreen> {
               automaticallyImplyLeading: false,
               actions: [
                 IconButton(
+                  tooltip: 'Initialize staff role slots',
+                  onPressed: _workingId == 'initialize_slots'
+                      ? null
+                      : _initializeRoleSlots,
+                  icon: const Icon(Icons.lock_outline),
+                ),
+                IconButton(
                   tooltip: 'Audit log',
                   onPressed: () => context.push('/admin/audit'),
                   icon: const Icon(Icons.history),
@@ -293,6 +332,14 @@ class _AdminScreenState extends State<AdminScreen> {
                   onPressed: _sendReset,
                   child: const Text('Send password reset email'),
                 ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _workingId == 'initialize_slots'
+                    ? null
+                    : _initializeRoleSlots,
+                icon: const Icon(Icons.lock_outline),
+                label: const Text('Initialize staff role slots'),
               ),
             ],
           ],

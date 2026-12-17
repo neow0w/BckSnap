@@ -28,7 +28,7 @@ class NotificationPrompt {
           ),
           title: const Text('Turn on notifications?'),
           content: const Text(
-            'Get a reminder for your monthly check-up and updates about '
+            'Get a reminder for your 3-month check-up and updates about '
             'your appointments.',
             textAlign: TextAlign.center,
           ),

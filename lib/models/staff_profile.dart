@@ -26,6 +26,8 @@ class StaffProfile {
   });
 
   bool get isDoctor => role == 'doctor';
+  bool get isPhysicalTherapist => role == 'pt';
+  bool get isPractitioner => isDoctor || isPhysicalTherapist;
   bool get isActive => status == 'active';
   bool get isPending => status == 'pending';
 

@@ -193,12 +193,14 @@ class ClinicAppointment {
     required this.cancellationReason,
     this.referralImageBytes,
     this.patientName,
+    this.patientProfileId,
     this.isDemo = false,
   });
 
   final String id;
   final String userId;
   final String? patientName;
+  final String? patientProfileId; // null = the account holder
   final String status;
   final String? mode;
   final DateTime? scheduledAt;
@@ -312,6 +314,7 @@ class ClinicService {
       id: id,
       userId: (m['userId'] as String?) ?? '',
       patientName: m['patientName'] as String?,
+      patientProfileId: m['patientProfileId'] as String?,
       status: (m['status'] as String?) ?? 'pending',
       mode: m['mode'] as String?,
       scheduledAt: _dt(m['scheduledAt'])?.toUtc(),
