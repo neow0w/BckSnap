@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/home_for.dart';
 import '../../core/theme.dart';
-import '../../core/theme_controller.dart';
 import '../../core/widgets.dart';
 import '../../models/staff_profile.dart';
 import '../../services/api_client.dart';
@@ -116,7 +115,6 @@ class _ProfilePickerScreenState extends State<ProfilePickerScreen> {
         title: const Text('Profiles'),
         automaticallyImplyLeading: false,
         actions: [
-          const ThemeModeButton(),
           IconButton(
             tooltip: 'Log out',
             onPressed: _logout,
