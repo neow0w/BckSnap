@@ -58,17 +58,30 @@ class ProgressSummary {
           ProgressRules.intervalMonths,
         );
 
-  DateTime? get requiredBy => latest == null
-      ? null
-      : ProgressRules.addMonths(
-          latest!.createdAt,
-          ProgressRules.requiredMonths,
-        );
+  /// Fixed checkpoints: 6, 12, 18... months after the FIRST screening.
+  DateTime? get lastCheckpoint {
+    if (entries.isEmpty) return null;
+    final first = entries.last.createdAt; // entries are newest first
+    DateTime? passed;
+    for (var k = 1; ; k++) {
+      final c = ProgressRules.addMonths(
+        first,
+        ProgressRules.requiredMonths * k,
+      );
+      if (c.isAfter(DateTime.now())) return passed;
+      passed = c;
+    }
+  }
 
   bool get isDue => nextDue != null && !DateTime.now().isBefore(nextDue!);
 
-  bool get isRequired =>
-      requiredBy != null && !DateTime.now().isBefore(requiredBy!);
+  bool get isRequired {
+    final c = lastCheckpoint;
+    if (c == null || latest == null) return false;
+    return latest!.createdAt.isBefore(
+      ProgressRules.addMonths(c, -ProgressRules.intervalMonths),
+    );
+  }
 
   int get daysLeft {
     final d = nextDue?.difference(DateTime.now()).inDays ?? 0;

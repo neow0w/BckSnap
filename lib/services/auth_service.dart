@@ -687,6 +687,60 @@ class AuthService extends ChangeNotifier {
     _clear();
   }
 
+  Future<void> _uploadClinicDocument({
+    required String documentType,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final token = await getFirebaseIdToken();
+
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${BackendConfig.baseUrl}/api/clinic-registration/documents'),
+    );
+
+    request.headers['Authorization'] = 'Bearer $token';
+
+    request.fields['documentType'] = documentType;
+
+    request.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+    );
+
+    try {
+      final streamedResponse = await request.send().timeout(
+        const Duration(seconds: 60),
+      );
+
+      final response = await http.Response.fromStream(streamedResponse);
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode != 200 ||
+          data is! Map<String, dynamic> ||
+          data['success'] != true) {
+        final message = data is Map<String, dynamic>
+            ? data['error']?.toString() ?? 'Document upload failed.'
+            : 'Document upload failed.';
+
+        throw ApiException(response.statusCode, message);
+      }
+    } on TimeoutException {
+      throw ApiException(
+        0,
+        'Document upload timed out. Please check your connection.',
+      );
+    } on http.ClientException {
+      throw ApiException(
+        0,
+        'Unable to connect to the document upload service.',
+      );
+    } on FormatException {
+      throw ApiException(
+        502,
+        'The document upload service returned an invalid response.',
+      );
+    }
+  }
   // ---- profile --------------------------------------------------------
   // ---- clinic registration (website) ---------------------------------------
 
@@ -705,6 +759,10 @@ class AuthService extends ChangeNotifier {
     required bool supportsOnline,
     String? description,
     String? licenseNumber,
+    required Uint8List birCertificateBytes,
+    required String birCertificateFileName,
+    required Uint8List dohLtoBytes,
+    required String dohLtoFileName,
   }) async {
     UserCredential? cred;
     try {
@@ -746,6 +804,22 @@ class AuthService extends ChangeNotifier {
         'createdAt': FieldValue.serverTimestamp(),
       });
       await batch.commit();
+
+      // Upload the required clinic documents while the Firebase
+      // account is still authenticated.
+      await _uploadClinicDocument(
+        documentType: 'birCertificate',
+        bytes: birCertificateBytes,
+        fileName: birCertificateFileName,
+      );
+
+      await _uploadClinicDocument(
+        documentType: 'dohLto',
+        bytes: dohLtoBytes,
+        fileName: dohLtoFileName,
+      );
+
+      // Send verification email after both uploads succeed.
       try {
         await cred.user!.sendEmailVerification();
       } catch (_) {}

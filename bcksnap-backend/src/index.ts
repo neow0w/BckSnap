@@ -12,6 +12,9 @@ interface Env {
   LIVEKIT_API_SECRET: string;
   FIREBASE_SERVICE_ACCOUNT_JSON: string;
   PROFILE_SESSION_SECRET: string;
+  CLOUDINARY_CLOUD_NAME: string;
+  CLOUDINARY_API_KEY: string;
+  CLOUDINARY_API_SECRET: string;
 }
 
 const FIREBASE_PROJECT_ID = "bcksnap-3f858";
@@ -400,6 +403,542 @@ async function createTopLevelFirestoreDocumentAsAdmin(
   }
 }
 
+function firestoreString(value: string) {
+  return { stringValue: value };
+}
+
+function firestoreInteger(value: number) {
+  return { integerValue: String(value) };
+}
+
+async function saveClinicDocumentMetadata(
+  uid: string,
+  documentType: string,
+  fields: Record<string, unknown>,
+  env: Env
+): Promise<void> {
+  const accessToken = await getGoogleAccessToken(env);
+
+  const path =
+    `clinicRegistrations/${uid}/documents/${documentType}`;
+
+  const encodedPath = path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+
+  const response = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodedPath}`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ fields }),
+    }
+  );
+
+  if (!response.ok) {
+    const errorDetails = await response.text();
+
+    console.error("Firestore clinic metadata save failed:", {
+      status: response.status,
+      details: errorDetails,
+      documentType,
+    });
+
+    throw new Error(
+      `Unable to save clinic document metadata. Status: ${response.status}`
+    );
+  }
+}
+
+async function createCloudinarySignature(
+  params: Record<string, string>,
+  apiSecret: string
+): Promise<string> {
+  const signatureBase = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join("&");
+
+  const data = new TextEncoder().encode(
+    signatureBase + apiSecret
+  );
+
+  const digest = await crypto.subtle.digest("SHA-1", data);
+
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function detectDocumentExtension(
+  bytes: Uint8Array
+): "pdf" | "jpg" | "png" | null {
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return "pdf";
+  }
+
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "jpg";
+  }
+
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "png";
+  }
+
+  return null;
+}
+
+async function handleClinicRegistrationDocumentDownload(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    // 1. Verify the developer's Firebase ID token.
+    const authorization = request.headers.get("Authorization") ?? "";
+    const token = authorization.startsWith("Bearer ")
+      ? authorization.slice(7)
+      : "";
+
+    if (!token) {
+      return Response.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    let developerUid: string;
+
+    try {
+      const { payload } = await jwtVerify(
+        token,
+        FIREBASE_JWKS,
+        {
+          issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+          audience: FIREBASE_PROJECT_ID,
+          algorithms: ["RS256"],
+        }
+      );
+
+      if (typeof payload.sub !== "string") {
+        throw new Error("Invalid user identity.");
+      }
+
+      developerUid = payload.sub;
+    } catch {
+      return Response.json(
+        { error: "Invalid authentication token." },
+        { status: 401 }
+      );
+    }
+
+    // 2. Confirm that the authenticated user is a developer.
+    const developer = await getFirestoreDocumentAsAdmin(
+      `users/${developerUid}`,
+      env
+    );
+
+    if (
+      developer?.fields?.role?.stringValue !== "developer" ||
+      developer?.fields?.status?.stringValue !== "active"
+    ) {
+      return Response.json(
+        { error: "Only an active developer can view clinic documents." },
+        { status: 403 }
+      );
+    }
+
+    // 3. Validate the requested clinic and document type.
+    const url = new URL(request.url);
+    const clinicId = url.searchParams.get("clinicId");
+    const documentType = url.searchParams.get("documentType");
+
+    if (
+      !clinicId ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(clinicId) ||
+      (documentType !== "birCertificate" &&
+        documentType !== "dohLto")
+    ) {
+      return Response.json(
+        { error: "Invalid clinic or document type." },
+        { status: 400 }
+      );
+    }
+
+    // 4. Retrieve the registration and its document metadata.
+    const registration = await getFirestoreDocumentAsAdmin(
+      `clinicRegistrations/${clinicId}`,
+      env
+    );
+
+    if (!registration) {
+      return Response.json(
+        { error: "Clinic registration not found." },
+        { status: 404 }
+      );
+    }
+
+    const metadata = await getFirestoreDocumentAsAdmin(
+      `clinicRegistrations/${clinicId}/documents/${documentType}`,
+      env
+    );
+
+    if (!metadata) {
+      return Response.json(
+        { error: "This clinic has not uploaded this document." },
+        { status: 404 }
+      );
+    }
+
+    const fields = metadata.fields ?? {};
+
+    const publicId = fields.publicId?.stringValue;
+    const resourceType = fields.resourceType?.stringValue;
+    const deliveryType = fields.deliveryType?.stringValue;
+    const format = fields.format?.stringValue;
+
+    // 5. Accept only the expected private Cloudinary assets.
+    if (
+      fields.status?.stringValue !== "uploaded" ||
+      typeof publicId !== "string" ||
+      !publicId.startsWith(
+        `clinic-registration/${clinicId}/${documentType}_`
+      ) ||
+      !["raw", "image"].includes(resourceType) ||
+      deliveryType !== "authenticated" ||
+      !["pdf", "jpg", "png", "jpeg"].includes(format)
+    ) {
+      return Response.json(
+        { error: "Document metadata is invalid." },
+        { status: 500 }
+      );
+    }
+
+    if (
+      (format === "pdf" && resourceType !== "raw") ||
+      (format !== "pdf" && resourceType !== "image")
+    ) {
+      return Response.json(
+        { error: "Document format does not match its resource type." },
+        { status: 500 }
+      );
+    }
+
+    // 6. Create a short-lived Cloudinary download authorization.
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const expiresAt = (Math.floor(Date.now() / 1000) + 300).toString();
+
+    const downloadParams: Record<string, string> = {
+      public_id: publicId,
+      format,
+      type: "authenticated",
+      timestamp,
+      expires_at: expiresAt,
+    };
+
+    const signature = await createCloudinarySignature(
+      downloadParams,
+      env.CLOUDINARY_API_SECRET
+    );
+
+    const cloudinaryUrl = new URL(
+      `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/${resourceType}/download`
+    );
+
+    for (const [key, value] of Object.entries(downloadParams)) {
+      cloudinaryUrl.searchParams.set(key, value);
+    }
+
+    cloudinaryUrl.searchParams.set("api_key", env.CLOUDINARY_API_KEY);
+    cloudinaryUrl.searchParams.set("signature", signature);
+
+    // 7. Fetch the private document from Cloudinary.
+    const cloudinaryResponse = await fetch(cloudinaryUrl.toString());
+
+    if (!cloudinaryResponse.ok) {
+      console.error(
+        "Cloudinary document download failed:",
+        cloudinaryResponse.status
+      );
+
+      return Response.json(
+        { error: "Unable to retrieve the clinic document." },
+        { status: 502 }
+      );
+    }
+
+    // 8. Stream the file without exposing its Cloudinary URL.
+    const contentType =
+      format === "pdf"
+        ? "application/pdf"
+        : format === "png"
+          ? "image/png"
+          : "image/jpeg";
+
+    return new Response(cloudinaryResponse.body, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Content-Disposition": "inline",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch (error) {
+    console.error("Clinic document download error:", error);
+
+    return Response.json(
+      { error: "An unexpected error occurred while retrieving the document." },
+      { status: 500 }
+    );
+  }
+}
+
+async function handleClinicRegistrationDocumentUpload(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    // 1. Verify the applicant's Firebase ID token.
+    const authorization =
+      request.headers.get("Authorization") ?? "";
+
+    const token = authorization.startsWith("Bearer ")
+      ? authorization.slice(7)
+      : "";
+
+    if (!token) {
+      return Response.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    let uid: string;
+
+    try {
+      const { payload } = await jwtVerify(
+        token,
+        FIREBASE_JWKS,
+        {
+          issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+          audience: FIREBASE_PROJECT_ID,
+          algorithms: ["RS256"],
+        }
+      );
+
+      if (typeof payload.sub !== "string") {
+        throw new Error("Invalid user identity.");
+      }
+
+      uid = payload.sub;
+    } catch {
+      return Response.json(
+        { error: "Invalid authentication token." },
+        { status: 401 }
+      );
+    }
+
+    // 2. Confirm the applicant has a pending clinic registration.
+    const registration = await getFirestoreDocumentAsAdmin(
+      `clinicRegistrations/${uid}`,
+      env
+    );
+
+    if (!registration) {
+      return Response.json(
+        { error: "Clinic registration not found." },
+        { status: 404 }
+      );
+    }
+
+    if (
+      registration.fields?.status?.stringValue !== "pending"
+    ) {
+      return Response.json(
+        { error: "Documents can only be uploaded for pending registrations." },
+        { status: 403 }
+      );
+    }
+
+    // 3. Read and validate the multipart upload.
+    const formData = await request.formData();
+
+    const documentType = formData.get("documentType");
+    const file = formData.get("file");
+
+    if (
+      documentType !== "birCertificate" &&
+      documentType !== "dohLto"
+    ) {
+      return Response.json(
+        { error: "Invalid document type." },
+        { status: 400 }
+      );
+    }
+
+    if (!(file instanceof File)) {
+      return Response.json(
+        { error: "A document file is required." },
+        { status: 400 }
+      );
+    }
+
+    const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+    if (file.size === 0 || file.size > MAX_FILE_SIZE) {
+      return Response.json(
+        { error: "File must be between 1 byte and 10 MB." },
+        { status: 400 }
+      );
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const extension = detectDocumentExtension(bytes);
+
+    if (!extension) {
+      return Response.json(
+        { error: "Only valid PDF, JPG, and PNG files are accepted." },
+        { status: 400 }
+      );
+    }
+
+    // 4. Create a signed, authenticated Cloudinary upload.
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+
+    const publicId =
+      `clinic-registration/${uid}/${documentType}_${crypto.randomUUID()}` +
+      (extension === "pdf" ? ".pdf" : "");
+
+    const uploadParams = {
+      public_id: publicId,
+      timestamp,
+      type: "authenticated",
+    };
+
+    const signature = await createCloudinarySignature(
+      uploadParams,
+      env.CLOUDINARY_API_SECRET
+    );
+
+    const cloudinaryForm = new FormData();
+
+    cloudinaryForm.append(
+      "file",
+      new Blob([bytes], {
+        type:
+          extension === "pdf"
+            ? "application/pdf"
+            : extension === "jpg"
+              ? "image/jpeg"
+              : "image/png",
+      }),
+      file.name
+    );
+
+    cloudinaryForm.append("api_key", env.CLOUDINARY_API_KEY);
+    cloudinaryForm.append("timestamp", timestamp);
+    cloudinaryForm.append("public_id", publicId);
+    cloudinaryForm.append("type", "authenticated");
+    cloudinaryForm.append("signature", signature);
+
+    const resourceType =
+      extension === "pdf" ? "raw" : "image";
+
+    const cloudinaryResponse = await fetch(
+      `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`,
+      {
+        method: "POST",
+        body: cloudinaryForm,
+      }
+    );
+
+    if (!cloudinaryResponse.ok) {
+      const errorText = await cloudinaryResponse.text();
+      console.error("Cloudinary upload failed:", errorText);
+
+      return Response.json(
+        { error: "Document upload failed. Please try again." },
+        { status: 502 }
+      );
+    }
+
+    const uploaded = await cloudinaryResponse.json() as {
+      public_id: string;
+      resource_type: string;
+      format: string;
+      bytes: number;
+      type: string;
+    };
+
+    const metadataFields = {
+      documentType: firestoreString(documentType),
+      originalFileName: firestoreString(file.name),
+      publicId: firestoreString(uploaded.public_id || publicId),
+      resourceType: firestoreString(uploaded.resource_type || resourceType),
+      format: firestoreString(uploaded.format || extension),
+      deliveryType: firestoreString(uploaded.type || "authenticated"),
+      fileSize: firestoreInteger(uploaded.bytes ?? file.size),
+      uploadedAt: {
+        timestampValue: new Date().toISOString(),
+      },
+      status: firestoreString("uploaded"),
+    };
+
+    console.log(
+      "Clinic metadata field diagnostics:",
+      Object.entries(metadataFields).map(([key, value]) => ({
+        field: key,
+        valueKeys: Object.keys(value as object),
+      }))
+    );
+
+    await saveClinicDocumentMetadata(
+      uid,
+      documentType,
+      metadataFields,
+      env
+    );
+
+    return Response.json({
+      success: true,
+      message: "Document uploaded successfully.",
+      documentType,
+    });
+  } catch (error) {
+    console.error("Clinic document upload error:", error);
+
+    return Response.json(
+      { error: "An unexpected error occurred during document upload." },
+      { status: 500 }
+    );
+  }
+}
 
 async function handleNotifyAppointmentBooking(
   request: Request,
@@ -2120,6 +2659,22 @@ export default {
       url.pathname === "/api/livekit/webhook"
     ) {
       response = await handleLiveKitWebhook(request, env);
+          } else if (
+      request.method === "POST" &&
+      url.pathname === "/api/clinic-registration/documents"
+    ) {
+      response = await handleClinicRegistrationDocumentUpload(
+        request,
+        env
+      );
+    } else if (
+      request.method === "GET" &&
+      url.pathname === "/api/clinic-registration/document"
+    ) {
+      response = await handleClinicRegistrationDocumentDownload(
+        request,
+        env
+      );
     } else {
       response = Response.json(
         { error: "Not found" },

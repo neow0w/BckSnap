@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/format.dart';
@@ -28,6 +29,7 @@ class _DeveloperClinicsPageState extends State<DeveloperClinicsPage> {
   late final Stream<List<ClinicRegistration>> _stream = _service.stream();
   String _filter = 'pending';
   String? _workingId;
+  String? _viewingDocument;
   String? _error;
 
   bool _matches(ClinicRegistration r, String f) => f == 'all' || r.status == f;
@@ -64,6 +66,64 @@ class _DeveloperClinicsPageState extends State<DeveloperClinicsPage> {
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _workingId = null);
+    }
+  }
+
+  Future<void> _viewDocument(
+    ClinicRegistration r,
+    String documentType,
+    String title,
+  ) async {
+    final key = '${r.id}_$documentType';
+    setState(() {
+      _viewingDocument = key;
+      _error = null;
+    });
+
+    try {
+      final document = await _service.getDocument(
+        clinicId: r.id,
+        documentType: documentType,
+      );
+      if (!mounted) return;
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('$title · ${r.clinicName}'),
+          content: SizedBox(
+            width: 900,
+            height: 650,
+            child: document.contentType == 'application/pdf'
+                ? PdfPreview(
+                    build: (_) async => document.bytes,
+                    canChangeOrientation: false,
+                    canChangePageFormat: false,
+                    allowPrinting: true,
+                    allowSharing: true,
+                  )
+                : InteractiveViewer(
+                    child: Image.memory(
+                      document.bytes,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Center(
+                        child: Text('Unable to display this image.'),
+                      ),
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _viewingDocument = null);
     }
   }
 
@@ -290,6 +350,49 @@ class _DeveloperClinicsPageState extends State<DeveloperClinicsPage> {
             ),
             if (r.status == 'rejected')
               _line('Reason', r.rejectionReason ?? 'No reason given'),
+            const SizedBox(height: 12),
+            const Text(
+              'Required documents',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _viewingDocument == null
+                      ? () => _viewDocument(
+                          r,
+                          'birCertificate',
+                          'BIR Certificate',
+                        )
+                      : null,
+                  icon: _viewingDocument == '${r.id}_birCertificate'
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('View BIR Certificate'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _viewingDocument == null
+                      ? () =>
+                            _viewDocument(r, 'dohLto', 'DOH License to Operate')
+                      : null,
+                  icon: _viewingDocument == '${r.id}_dohLto'
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('View DOH LTO'),
+                ),
+              ],
+            ),
             if (r.status != 'approved') ...[
               const SizedBox(height: 12),
               Wrap(

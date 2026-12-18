@@ -94,9 +94,9 @@ class ScreeningService {
     try {
       final screenings = await screeningsOf(me.id);
       // Newest first, so the first one seen is each person's latest.
-      final latest = <String?, Screening>{};
+      final byPerson = <String?, List<Screening>>{};
       for (final s in screenings.where((s) => s.forSelf)) {
-        latest.putIfAbsent(s.patientProfileId, () => s);
+        byPerson.putIfAbsent(s.patientProfileId, () => []).add(s);
       }
       final existing = await _db
           .collection('notifications')
@@ -104,8 +104,9 @@ class ScreeningService {
           .get();
       final sent = {for (final d in existing.docs) d.id};
 
-      for (final s in latest.values) {
-        final status = ProgressSummary([s]);
+      for (final list in byPerson.values) {
+        final status = ProgressSummary(list);
+        final s = list.first; // this person's latest screening
         if (!status.isDue) continue;
         final required = status.isRequired;
         final id = '${required ? 'required' : 'due'}_${s.id}';
