@@ -33,7 +33,7 @@ class StaffSettingsMenu extends StatelessWidget {
         Icon(icon, size: 20),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
-        if (trailing != null) trailing,
+        ?trailing,
       ],
     );
   }

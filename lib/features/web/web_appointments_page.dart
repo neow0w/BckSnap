@@ -339,7 +339,9 @@ class _WebAppointmentsPageState extends State<WebAppointmentsPage> {
                         ),
                         DataCell(_statusChip(a.status)),
                         if (widget.isReception) DataCell(_referralAction(a)),
-                        DataCell(_actions(a)),
+                        DataCell(
+                          widget.isReception ? _actions(a) : _doctorActions(a),
+                        ),
                       ],
                     ),
                 ],

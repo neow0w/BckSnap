@@ -1,4 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:http/http.dart' as http;
+
+import '../config/backend_config.dart';
 
 import 'api_client.dart';
 import 'auth_service.dart';
@@ -93,6 +99,67 @@ class ClinicRegistrationService {
     });
   }
 
+
+  /// Downloads a registration document through the authenticated Worker.
+  /// The Worker verifies the Firebase token and developer role before
+  /// returning the private Cloudinary file.
+  Future<ClinicRegistrationDocument> getDocument({
+    required String clinicId,
+    required String documentType,
+  }) async {
+    _me; // Enforce the developer role in the app before making the request.
+
+    if (!const ['birCertificate', 'dohLto'].contains(documentType)) {
+      throw ApiException(400, 'Invalid registration document type.');
+    }
+
+    try {
+      final token = await AuthService().getFirebaseIdToken();
+      final uri = Uri.parse(
+        '${BackendConfig.baseUrl}/api/clinic-registration/document',
+      ).replace(queryParameters: {
+        'clinicId': clinicId,
+        'documentType': documentType,
+      });
+
+      final response = await http.get(
+        uri,
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 30));
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        var message = 'Could not retrieve this document.';
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map && decoded['error'] is String) {
+            message = decoded['error'] as String;
+          }
+        } catch (_) {}
+        throw ApiException(response.statusCode, message);
+      }
+
+      final contentType =
+          response.headers['content-type']?.split(';').first.trim() ??
+          'application/octet-stream';
+      if (!contentType.startsWith('application/pdf') &&
+          !contentType.startsWith('image/')) {
+        throw ApiException(502, 'The server returned an unsupported file.');
+      }
+
+      return ClinicRegistrationDocument(
+        bytes: response.bodyBytes,
+        contentType: contentType,
+      );
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(
+        0,
+        'Unable to retrieve the document. Check your connection and try again.',
+      );
+    }
+  }
+
   /// Creates the clinic and activates the applicant as its administrator.
   Future<void> approve(
     ClinicRegistration r, {
@@ -154,4 +221,15 @@ class ClinicRegistrationService {
       throw apiErrorFrom(e);
     }
   }
+}
+
+/// Private registration document returned by the authenticated Worker.
+class ClinicRegistrationDocument {
+  final Uint8List bytes;
+  final String contentType;
+
+  const ClinicRegistrationDocument({
+    required this.bytes,
+    required this.contentType,
+  });
 }

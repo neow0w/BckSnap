@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../../core/password_rules.dart';
 import '../../core/theme.dart';
@@ -25,7 +26,6 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
   final _phone = TextEditingController();
   final _clinicEmail = TextEditingController();
   final _services = TextEditingController();
-  final _license = TextEditingController();
   final _description = TextEditingController();
   final _name = TextEditingController();
   final _email = TextEditingController();
@@ -40,6 +40,10 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
   bool _done = false;
   String? _error;
   String _submittedEmail = '';
+  PlatformFile? _birCertificate;
+  PlatformFile? _dohLto;
+
+  static const int _maxDocumentSize = 10 * 1024 * 1024; // 10 MB
 
   @override
   void dispose() {
@@ -47,8 +51,7 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
     _address.dispose();
     _phone.dispose();
     _clinicEmail.dispose();
-    _services.dispose();
-    _license.dispose();
+    _services.dispose();    
     _description.dispose();
     _name.dispose();
     _email.dispose();
@@ -71,8 +74,65 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
     return null;
   }
 
+  Future<PlatformFile?> _pickDocument(String documentName) async {
+    try {
+      final result = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+      );
+
+      if (result == null) return null;
+
+      final fileSize = await result.length();
+
+      if (fileSize == null || fileSize > _maxDocumentSize) {
+        if (!mounted) return null;
+
+        setState(() {
+          _error = fileSize == null
+              ? 'Unable to determine file size.'
+              : '$documentName must not exceed 10 MB.';
+        });
+
+        return null;
+      }
+
+      final bytes = await result.readAsBytes();
+
+      if (bytes.isEmpty) {
+        if (!mounted) return null;
+
+        setState(() {
+          _error = 'The selected file is empty.';
+        });
+
+        return null;
+      }
+
+      if (!mounted) return null;
+
+      setState(() => _error = null);
+
+      return result;
+    } catch (e) {
+      if (!mounted) return null;
+
+      setState(() {
+        _error = 'Unable to select document: $e';
+      });
+
+      return null;
+    }
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_birCertificate == null || _dohLto == null) {
+      setState(() {
+        _error = 'Please upload both the BIR Certificate and DOH License to Operate.';
+      });
+      return;
+    }
     if (!_physical && !_online) {
       setState(() => _error = 'Choose at least one visit type.');
       return;
@@ -88,6 +148,9 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
       _error = null;
     });
     try {
+      final birBytes = await _birCertificate!.readAsBytes();
+      final dohBytes = await _dohLto!.readAsBytes();
+
       await AuthService().registerClinic(
         applicantName: _name.text,
         email: _email.text,
@@ -100,8 +163,14 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
         supportsPhysical: _physical,
         supportsOnline: _online,
         description: _description.text,
-        licenseNumber: _license.text,
+
+        birCertificateBytes: birBytes,
+        birCertificateFileName: _birCertificate!.name,
+
+        dohLtoBytes: dohBytes,
+        dohLtoFileName: _dohLto!.name,
       );
+
       if (!mounted) return;
       setState(() {
         _submittedEmail = _email.text.trim();
@@ -178,6 +247,51 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
           child: const Text('BACK TO LOGIN'),
         ),
       ],
+    );
+  }
+
+  Widget _documentUploadField({
+    required String title,
+    required PlatformFile? selectedFile,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.hint.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.description_outlined,
+            color: AppColors.primary,
+            size: 28,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  selectedFile?.name ?? 'PDF, JPG or PNG · Maximum 10 MB',
+                  style: Theme.of(context).textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _loading ? null : onTap,
+            child: Text(selectedFile == null ? 'Choose' : 'Change'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -264,18 +378,38 @@ class _ClinicRegistrationScreenState extends State<ClinicRegistrationScreen> {
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
           ),
-          const SizedBox(height: 8),
-          LabeledField(
-            label: 'Business permit or license number (optional)',
-            controller: _license,
-            inputFormatters: [LengthLimitingTextInputFormatter(60)],
-          ),
           const SizedBox(height: 16),
           LabeledField(
             label: 'About the clinic (optional)',
             controller: _description,
             inputFormatters: [LengthLimitingTextInputFormatter(300)],
           ),
+          _heading('Required clinic documents'),
+          _documentUploadField(
+            title: 'BIR Certificate *',
+            selectedFile: _birCertificate,
+            onTap: () async {
+              final file = await _pickDocument('BIR Certificate');
+              if (file != null) {
+                setState(() => _birCertificate = file);
+              }
+            },
+          ),
+
+          const SizedBox(height: 12),
+
+          _documentUploadField(
+            title: 'DOH License to Operate (LTO) *',
+            selectedFile: _dohLto,
+            onTap: () async {
+              final file = await _pickDocument('DOH License to Operate');
+              if (file != null) {
+                setState(() => _dohLto = file);
+              }
+            },
+          ),
+
+          const SizedBox(height: 16),
           _heading('Administrator login'),
           LabeledField(
             label: 'Your full name',

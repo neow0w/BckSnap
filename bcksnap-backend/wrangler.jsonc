@@ -10,6 +10,9 @@
 	"observability": {
 		"enabled": true
 	},
+	"vars": {
+		"CLOUDINARY_CLOUD_NAME": "cisqbhwq"
+	},
 	"upload_source_maps": true,
 	"durable_objects": {
 		"bindings": [
@@ -26,11 +29,15 @@
 	"migrations": [
 		{
 			"tag": "v1",
-			"new_sqlite_classes": ["RoomState"]
+			"new_sqlite_classes": [
+				"RoomState"
+			]
 		},
 		{
 			"tag": "v2",
-			"new_sqlite_classes": ["ProfileSessions"]
+			"new_sqlite_classes": [
+				"ProfileSessions"
+			]
 		}
 	]
 	/**
