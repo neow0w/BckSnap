@@ -1,4 +1,4 @@
-# flutter_bcksnap
+# BckSnap
 
 A new Flutter project.
 

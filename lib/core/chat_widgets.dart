@@ -58,6 +58,7 @@ class ChatBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -73,7 +74,11 @@ class ChatBubble extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: mine ? AppColors.tonal : AppColors.fieldFill,
+                // Your own messages are solid blue; the other side follows
+                // light / dark mode.
+                color: mine
+                    ? AppColors.primary
+                    : (dark ? AppColors.darkFieldFill : AppColors.fieldFill),
                 borderRadius: BorderRadius.only(
                   topLeft: const Radius.circular(16),
                   topRight: const Radius.circular(16),
@@ -83,7 +88,12 @@ class ChatBubble extends StatelessWidget {
               ),
               child: Text(
                 text,
-                style: const TextStyle(fontSize: 14, color: AppColors.text),
+                style: TextStyle(
+                  fontSize: 14,
+                  color: mine
+                      ? Colors.white
+                      : (dark ? AppColors.darkText : AppColors.text),
+                ),
               ),
             ),
             const SizedBox(height: 3),
@@ -119,10 +129,11 @@ class ChatInputBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return SafeArea(
       top: false,
       child: Container(
-        color: Colors.white,
+        color: dark ? AppColors.darkSurface : Colors.white,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -130,7 +141,7 @@ class ChatInputBar extends StatelessWidget {
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: AppColors.fieldFill,
+                  color: dark ? AppColors.darkFieldFill : AppColors.fieldFill,
                   borderRadius: BorderRadius.circular(28),
                 ),
                 child: Row(
@@ -155,8 +166,12 @@ class ChatInputBar extends StatelessWidget {
                         maxLength: maxLength,
                         keyboardType: TextInputType.multiline,
                         textCapitalization: TextCapitalization.sentences,
+                        style: TextStyle(
+                          color: dark ? AppColors.darkText : AppColors.text,
+                        ),
                         decoration: InputDecoration(
                           hintText: hint,
+                          hintStyle: const TextStyle(color: AppColors.hint),
                           counterText: '',
                           filled: false,
                           isDense: true,

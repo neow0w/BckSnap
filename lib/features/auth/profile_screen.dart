@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../services/api_client.dart';
 import '../../services/profile_service.dart';
@@ -13,6 +14,7 @@ import '../../core/theme.dart';
 import '../../core/theme_controller.dart';
 import '../../services/auth_service.dart';
 import 'profile_avatar.dart';
+import '../../services/push_service.dart';
 
 String _roleLabel(String role) {
   switch (role) {
@@ -54,17 +56,97 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with WidgetsBindingObserver {
   final _auth = AuthService();
   Uint8List? _photo;
   bool _loggingOut = false;
   final _picker = ImagePicker();
   bool _savingPhoto = false;
+  bool _notifOn = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadPhoto();
+    _refreshNotifications();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotifications();
+      PushService.instance.sync();
+    }
+  }
+
+  Future<void> _refreshNotifications() async {
+    if (kIsWeb) return;
+    final granted = await Permission.notification.isGranted;
+    if (mounted) setState(() => _notifOn = granted);
+  }
+
+  Future<void> _setNotifications(bool want) async {
+    if (!want) {
+      await openAppSettings();
+      return;
+    }
+    final status = await Permission.notification.status;
+    if (status.isPermanentlyDenied) {
+      await openAppSettings();
+      return;
+    }
+    final result = await Permission.notification.request();
+    if (result.isGranted) {
+      PushService.instance.sync();
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Notifications are turned off for this app.'),
+          action: SnackBarAction(label: 'Settings', onPressed: openAppSettings),
+        ),
+      );
+    }
+    await _refreshNotifications();
+  }
+
+  Widget _notificationRow() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _setNotifications(!_notifOn),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 22,
+              backgroundColor: _tonalOf(context),
+              child: Icon(
+                _notifOn
+                    ? Icons.notifications_active_outlined
+                    : Icons.notifications_off_outlined,
+                color: _accentOf(context),
+              ),
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Text(
+                'Notifications',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
+            Switch(value: _notifOn, onChanged: _setNotifications),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadPhoto() async {
@@ -236,6 +318,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         onTap: () => context.push('/privacy'),
                       ),
                       _themeRow(),
+                      if (!kIsWeb && !_auth.isStaffAccount) _notificationRow(),
                       if (_auth.isStaffAccount)
                         _row(
                           icon: Icons.switch_account_outlined,

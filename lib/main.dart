@@ -8,12 +8,13 @@ import 'core/theme_controller.dart';
 import 'firebase_options.dart';
 import 'services/auth_service.dart';
 import 'core/app_toast.dart';
+import 'core/connectivity_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await AuthService().init(); // restores the saved login, if any
-  await ThemeController.instance.load(); // restores light/dark
+  await ThemeController.instance.load(); // restores light/dark mode
   runApp(const ScolioApp());
 }
 
@@ -27,12 +28,12 @@ class ScolioApp extends StatelessWidget {
       builder: (context, _) => MaterialApp.router(
         title: kIsWeb ? 'BckSnap Clinic Portal' : 'Scoliosis Screening',
         theme: appTheme,
-        darkTheme: appDarkTheme, // <- your dark theme
+        darkTheme: appDarkTheme,
         themeMode: ThemeController.instance.mode,
         routerConfig: appRouter,
-        // Pop-ups in the lower-right corner, above every screen.
-        builder: (context, child) =>
-            ToastHost(child: child ?? const SizedBox.shrink()),
+        builder: (context, child) => ConnectivityGate(
+          child: ToastHost(child: child ?? const SizedBox.shrink()),
+        ),
         debugShowCheckedModeBanner: false,
       ),
     );

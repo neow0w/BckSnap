@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../core/image_compress.dart';
 import '../features/screening/progress_summary.dart';
@@ -15,7 +16,6 @@ class ScreeningService {
   // Same limit as ResultRules.referAtr.
   static const double _referAtr = 7.0;
 
-  /// Saves one screening, with the compressed back photo if we have one.
   Future<String?> saveScreening({
     required double angle,
     Uint8List? photoBytes,
@@ -26,6 +26,7 @@ class ScreeningService {
   }) async {
     final me = AuthService().currentUser;
     if (me == null) throw ApiException(401, 'Please log in again.');
+
     try {
       final small = photoBytes == null
           ? null
@@ -35,20 +36,25 @@ class ScreeningService {
               quality: 60,
               maxBytes: 120 * 1024,
             );
+
+      final patientProfileId = AuthService().activePatientProfile?.id;
+
       final ref = _db.collection('screenings').doc();
       final batch = _db.batch();
+
       batch.set(ref, {
         'userId': me.id,
-        'patientProfileId': AuthService().activePatientProfile?.id,
+        'patientProfileId': patientProfileId,
         'patientName': me.displayName,
         'angle': angle,
         'hasScoliosis': angle >= _referAtr,
         'hasPhoto': small != null,
         'details': details,
-        'forSelf': forSelf,
-        'subject': subject,
+        'forSelf': true,
+        'subject': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
+
       if (small != null) {
         batch.set(_db.collection('screeningPhotos').doc(ref.id), {
           'userId': me.id,
@@ -56,6 +62,7 @@ class ScreeningService {
           'createdAt': FieldValue.serverTimestamp(),
         });
       }
+
       await batch.commit();
       return ref.id;
     } on FirebaseException catch (e) {

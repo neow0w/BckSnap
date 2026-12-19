@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'theme.dart';
+import '../services/push_service.dart';
 
 class NotificationPrompt {
   static const _key = 'notification_prompt_shown';
@@ -13,7 +14,10 @@ class NotificationPrompt {
   static Future<void> maybeAsk(BuildContext context) async {
     if (kIsWeb) return;
     try {
-      if (await Permission.notification.isGranted) return;
+      if (await Permission.notification.isGranted) {
+        PushService.instance.sync();
+        return;
+      }
       if (await _storage.read(key: _key) == 'yes') return;
       if (!context.mounted) return;
 
@@ -51,6 +55,7 @@ class NotificationPrompt {
       if (turnOn != true) return;
 
       final status = await Permission.notification.request();
+      if (status.isGranted) PushService.instance.sync();
       if (status.isPermanentlyDenied && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

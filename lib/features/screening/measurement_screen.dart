@@ -15,8 +15,8 @@ import 'dart:math' as math;
 
 /// Settings for the automatic zero and capture. Tune the numbers here.
 class AutoRules {
-  // Zero: the phone must lie flat (within this many degrees)...
-  static const double flatTolerance = 8.0;
+  // Zero: the reading must be exactly 0.0 degrees.
+  static const double flatTolerance = 0.0;
   // ...and stay this still (degrees of movement in the last second)...
   static const double zeroRange = 0.6;
   // ...for this long.
@@ -114,16 +114,26 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
     final now = DateTime.now().millisecondsSinceEpoch;
 
     if (_phase == _Phase.zero) {
-      final flat = _sensor.angle.value.abs() <= AutoRules.flatTolerance;
+      // Accept only readings that display exactly 0.0°.
+      final flat = _sensor.angle.value.abs().toStringAsFixed(1) == '0.0';
+
+      // The phone must also remain steady.
       final still = range != null && range <= AutoRules.zeroRange;
+
       if (!(flat && still)) {
         _resetHold();
         return;
       }
+
       _steadySince ??= now;
       final held = now - _steadySince!;
+
       _progress.value = (held / AutoRules.zeroHoldMs).clamp(0.0, 1.0);
-      if (held >= AutoRules.zeroHoldMs) _setZeroAndStart();
+
+      if (held >= AutoRules.zeroHoldMs) {
+        _setZeroAndStart();
+      }
+
       return;
     }
 
@@ -387,7 +397,11 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
         subject: ScreeningDraft.subject,
       );
       ScreeningDraft.clear();
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('========== SCREENING SAVE FAILED ==========');
+      debugPrint('Error: $e');
+      debugPrintStack(stackTrace: st);
+
       saved = false;
     }
 
@@ -465,46 +479,58 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
           ),
         ),
         const VerticalDivider(width: 1),
+
         Expanded(
           flex: 6,
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'STEP $stepNo OF $total',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    s.title,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: primary,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                // Only the text scrolls on small screens.
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'STEP $stepNo OF $total',
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            s.title,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: primary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(s.text),
+                          const SizedBox(height: 14),
+                          LinearProgressIndicator(
+                            value: stepNo / total,
+                            minHeight: 6,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(s.text),
-                  const SizedBox(height: 14),
-                  LinearProgressIndicator(
-                    value: stepNo / total,
-                    minHeight: 6,
-                    borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 12),
+
+                // Always visible: button is outside the scroll area.
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _startMeasuring,
+                    child: const Text('READY, START MEASURING'),
                   ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _startMeasuring,
-                      child: const Text('READY, START MEASURING'),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -692,28 +718,6 @@ class _MeasurementScreenState extends State<MeasurementScreen> {
         Text(level.name, style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 8),
         LinearProgressIndicator(value: _levelIndex / total),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _fromReview
-                      ? 'Place the phone on the ${level.name.toLowerCase()}'
-                      : _stepText(_levelIndex).title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(level.where),
-              ],
-            ),
-          ),
-        ),
         if (pending == null)
           Card(
             child: Padding(

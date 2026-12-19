@@ -128,63 +128,78 @@ class _ScreeningStepsScreenState extends State<ScreeningStepsScreen> {
           ),
         ),
         const VerticalDivider(width: 1),
+
         Expanded(
           flex: 6,
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'STEP ${i + 1} OF $total',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: AppColors.hint,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    s.title,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(s.text, style: Theme.of(context).textTheme.bodyMedium),
-                  const SizedBox(height: 14),
-                  LinearProgressIndicator(
-                    value: (i + 1) / total,
-                    minHeight: 6,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      if (i > 0) ...[
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: _prevPage,
-                            child: const Text('BACK'),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                // Only the text scrolls on small screens.
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'STEP ${i + 1} OF $total',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                              color: AppColors.hint,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                      ],
+                          const SizedBox(height: 6),
+                          Text(
+                            s.title,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            s.text,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 14),
+                          LinearProgressIndicator(
+                            value: (i + 1) / total,
+                            minHeight: 6,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Always visible: buttons are outside the scroll area.
+                Row(
+                  children: [
+                    if (i > 0) ...[
                       Expanded(
-                        child: FilledButton(
-                          onPressed: _next,
-                          child: Text(last ? 'START' : 'NEXT'),
+                        child: OutlinedButton(
+                          onPressed: _prevPage,
+                          child: const Text('BACK'),
                         ),
                       ),
+                      const SizedBox(width: 12),
                     ],
-                  ),
-                ],
-              ),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _next,
+                        child: Text(last ? 'START' : 'NEXT'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),

@@ -22,6 +22,7 @@ import 'profile_memory.dart';
 import '../models/staff_profile.dart';
 import '../models/patient_profile.dart';
 import 'patient_profile_service.dart';
+import 'push_service.dart';
 
 /// What happened after a Google or Facebook sign-in.
 enum SocialResult { signedIn, needsProfile, cancelled }
@@ -922,6 +923,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    await PushService.instance.unregister();
     await leaveProfile();
     await _fa.signOut();
     _clear();

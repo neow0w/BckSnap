@@ -1107,7 +1107,30 @@ class ClinicService {
           batch.delete(_db.collection('bookedSlots').doc(slotId));
         }
         await batch.commit();
+        _pushAppointmentDecision(id, approve);
       });
+
+  Future<void> _pushAppointmentDecision(String id, bool approve) async {
+    try {
+      final token = _auth.profileSessionToken;
+      if (token == null || token.isEmpty) return;
+      await http
+          .post(
+            Uri.parse('${BackendConfig.baseUrl}/api/push/appointment-update'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'appointmentId': id,
+              'decision': approve ? 'approved' : 'rejected',
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      debugPrint('[PUSH] appointment update failed: $e');
+    }
+  }
 
   /// Live list for the website: receptionist = whole clinic, doctor = own.
   Stream<List<ClinicAppointment>> staffAppointmentsStream() {

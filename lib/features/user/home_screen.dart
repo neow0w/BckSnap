@@ -343,33 +343,50 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
             children: [
-              Text(
-                '${latest.angle.toStringAsFixed(1)}°',
-                style: TextStyle(
-                  fontSize: 40,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                  height: 1,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${latest.angle.toStringAsFixed(1)}°',
+                    style: TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                      height: 1,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: _pill(
+                      ProgressSummary.levelLabel(latest.angle),
+                      color,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: _pill(ProgressSummary.levelLabel(latest.angle), color),
-              ),
-              const Spacer(),
-              Icon(trendIcon, color: trendColor, size: 20),
-              const SizedBox(width: 4),
-              Text(
-                trendText,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: trendColor,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(trendIcon, color: trendColor, size: 20),
+                  const SizedBox(width: 4),
+                  Text(
+                    trendText,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: trendColor,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

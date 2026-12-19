@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, SignJWT, importPKCS8 } from "jose";
 import { AccessToken, WebhookReceiver } from "livekit-server-sdk";
+import { sendFcmMessage, sha256Hex } from "./push";
 
 export { RoomState } from "./room-state";
 export { ProfileSessions } from "./profile-sessions";
@@ -76,7 +77,8 @@ async function createProfileSessionToken(
 }
 
 async function getGoogleAccessToken(
-  env: Env
+  env: Env,
+  scope = "https://www.googleapis.com/auth/datastore"
 ): Promise<string> {
   const serviceAccount = JSON.parse(
     env.FIREBASE_SERVICE_ACCOUNT_JSON
@@ -98,7 +100,7 @@ async function getGoogleAccessToken(
   const now = Math.floor(Date.now() / 1000);
 
   const assertion = await new SignJWT({
-    scope: "https://www.googleapis.com/auth/datastore",
+    scope,
   })
     .setProtectedHeader({ alg: "RS256", typ: "JWT" })
     .setIssuer(serviceAccount.client_email)
@@ -2560,6 +2562,238 @@ async function handleProfileSessionRevoke(
   }
 }
 
+const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
+
+async function verifyFirebaseUid(request: Request): Promise<string | null> {
+  const authorization = request.headers.get("Authorization") ?? "";
+  const token = authorization.startsWith("Bearer ")
+    ? authorization.slice(7)
+    : "";
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
+      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+      audience: FIREBASE_PROJECT_ID,
+      algorithms: ["RS256"],
+    });
+    return typeof payload.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteFirestoreDocumentAsAdmin(
+  documentPath: string,
+  env: Env
+): Promise<void> {
+  const accessToken = await getGoogleAccessToken(env);
+  const encodedPath = documentPath
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+  await fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodedPath}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+}
+
+function readDeviceToken(value: unknown): string | null {
+  return typeof value === "string" &&
+    value.length >= 20 &&
+    value.length <= 4096 &&
+    !/\s/.test(value)
+    ? value
+    : null;
+}
+
+async function handlePushRegister(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    const uid = await verifyFirebaseUid(request);
+    if (!uid) {
+      return Response.json({ error: "Authentication required." }, { status: 401 });
+    }
+    const body = await request.json() as { token?: unknown; platform?: unknown };
+    const token = readDeviceToken(body.token);
+    if (!token) {
+      return Response.json({ error: "A valid device token is required." }, { status: 400 });
+    }
+    const platform =
+      body.platform === "ios" || body.platform === "android"
+        ? body.platform
+        : "unknown";
+    await updateFirestoreDocumentAsAdmin(
+      `deviceTokens/${await sha256Hex(token)}`,
+      {
+        userId: firestoreString(uid),
+        token: firestoreString(token),
+        platform: firestoreString(platform),
+        updatedAt: { timestampValue: new Date().toISOString() },
+      },
+      env
+    );
+    return Response.json({ success: true });
+  } catch (error) {
+    console.error("Push registration failed.", error);
+    return Response.json({ error: "Unable to register this device." }, { status: 500 });
+  }
+}
+
+async function handlePushUnregister(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    const uid = await verifyFirebaseUid(request);
+    if (!uid) {
+      return Response.json({ error: "Authentication required." }, { status: 401 });
+    }
+    const body = await request.json() as { token?: unknown };
+    const token = readDeviceToken(body.token);
+    if (!token) {
+      return Response.json({ error: "A valid device token is required." }, { status: 400 });
+    }
+    const path = `deviceTokens/${await sha256Hex(token)}`;
+    const existing = await getFirestoreDocumentAsAdmin(path, env);
+    if (existing?.fields?.userId?.stringValue === uid) {
+      await deleteFirestoreDocumentAsAdmin(path, env);
+    }
+    return Response.json({ success: true });
+  } catch (error) {
+    console.error("Push unregistration failed.", error);
+    return Response.json({ error: "Unable to unregister this device." }, { status: 500 });
+  }
+}
+
+async function sendPushToUser(
+  env: Env,
+  userId: string,
+  title: string,
+  message: string,
+  data: Record<string, string>
+): Promise<number> {
+  const docs = await queryFirestoreAsAdmin(
+    {
+      from: [{ collectionId: "deviceTokens" }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: "userId" },
+          op: "EQUAL",
+          value: { stringValue: userId },
+        },
+      },
+      limit: 10,
+    },
+    env
+  );
+  if (docs.length === 0) return 0;
+
+  const accessToken = await getGoogleAccessToken(env, FCM_SCOPE);
+  let delivered = 0;
+
+  for (const doc of docs) {
+    const deviceToken = doc.fields?.token?.stringValue;
+    if (!deviceToken) continue;
+    const result = await sendFcmMessage(
+      accessToken,
+      FIREBASE_PROJECT_ID,
+      deviceToken,
+      title,
+      message,
+      data
+    );
+    if (result === "ok") {
+      delivered++;
+    } else if (result === "invalid") {
+      const id = String(doc.name ?? "").split("/").pop();
+      if (id) await deleteFirestoreDocumentAsAdmin(`deviceTokens/${id}`, env);
+    }
+  }
+  return delivered;
+}
+
+async function handlePushAppointmentUpdate(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    let staff: AuthenticatedStaffProfile;
+    try {
+      staff = await authenticateStaffProfile(request, env);
+    } catch {
+      return Response.json(
+        { error: "Invalid or expired staff profile session." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json() as {
+      appointmentId?: unknown;
+      decision?: unknown;
+    };
+    const appointmentId = body.appointmentId;
+    const decision = body.decision;
+
+    if (
+      typeof appointmentId !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(appointmentId) ||
+      (decision !== "approved" && decision !== "rejected")
+    ) {
+      return Response.json(
+        { error: "A valid appointment ID and decision are required." },
+        { status: 400 }
+      );
+    }
+
+    const appointment = await getFirestoreDocumentAsAdmin(
+      `appointments/${appointmentId}`,
+      env
+    );
+    if (!appointment) {
+      return Response.json({ error: "Appointment not found." }, { status: 404 });
+    }
+
+    const fields = appointment.fields ?? {};
+    if (
+      fields.clinicId?.stringValue !== staff.clinicId ||
+      fields.status?.stringValue !== decision
+    ) {
+      return Response.json(
+        { error: "You are not allowed to notify about this appointment." },
+        { status: 403 }
+      );
+    }
+
+    const userId = fields.userId?.stringValue;
+    if (!userId || fields.isDemo?.booleanValue === true) {
+      return Response.json({ success: true, delivered: 0 });
+    }
+
+    const reference = fields.reference?.stringValue ?? appointmentId;
+    const approved = decision === "approved";
+
+    const delivered = await sendPushToUser(
+      env,
+      userId,
+      approved ? "Appointment approved" : "Appointment rejected",
+      `Your appointment ${reference} was ${decision} by the clinic.`,
+      { type: decision, appointmentId }
+    );
+    return Response.json({ success: true, delivered });
+  } catch (error) {
+    console.error("Push for appointment update failed.", error);
+    return Response.json(
+      { error: "Unable to send the push notification." },
+      { status: 500 }
+    );
+  }
+}
+
 export default {
   async fetch(
     request: Request,
@@ -2623,6 +2857,21 @@ export default {
       url.pathname === "/api/staff/notifications/preferences/update"
     ) {
       response = await handleUpdateStaffNotificationPreferences(request, env);
+    } else if (
+      request.method === "POST" &&
+      url.pathname === "/api/push/register"
+    ) {
+      response = await handlePushRegister(request, env);
+    } else if (
+      request.method === "POST" &&
+      url.pathname === "/api/push/unregister"
+    ) {
+      response = await handlePushUnregister(request, env);
+    } else if (
+      request.method === "POST" &&
+      url.pathname === "/api/push/appointment-update"
+    ) {
+      response = await handlePushAppointmentUpdate(request, env);
     } else if (
       request.method === "POST" &&
       url.pathname === "/api/appointments/complete"
